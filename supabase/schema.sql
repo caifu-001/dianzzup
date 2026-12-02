@@ -241,6 +241,71 @@ begin
 end;
 $$;
 
+create or replace function public.admin_create_account(
+  p_email text,
+  p_password text,
+  p_display_name text default null,
+  p_role text default 'viewer'
+) returns uuid language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+declare
+  v_email text;
+  v_display text;
+  v_role text;
+  v_user_id uuid;
+begin
+  if not public.is_superadmin() then
+    raise exception '只有超级管理员可以创建账号';
+  end if;
+
+  v_email := lower(btrim(coalesce(p_email, '')));
+  if v_email !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' then
+    raise exception '邮箱格式不正确';
+  end if;
+  if exists (select 1 from auth.users where lower(email) = v_email) then
+    raise exception '该邮箱已注册';
+  end if;
+  if coalesce(length(p_password), 0) < 6 then
+    raise exception '初始密码至少 6 位';
+  end if;
+
+  v_role := coalesce(nullif(btrim(coalesce(p_role, '')), ''), 'viewer');
+  if v_role not in ('admin', 'manager', 'editor', 'viewer') then
+    raise exception '角色无效';
+  end if;
+
+  v_display := nullif(btrim(coalesce(p_display_name, split_part(v_email, '@', 1))), '');
+  v_user_id := gen_random_uuid();
+
+  insert into auth.users (
+    id, instance_id, aud, role, email, encrypted_password,
+    email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
+    created_at, updated_at
+  ) values (
+    v_user_id,
+    '00000000-0000-0000-0000-000000000000'::uuid,
+    'authenticated',
+    'authenticated',
+    v_email,
+    crypt(p_password, gen_salt('bf')),
+    now(),
+    '{"provider":"email","providers":["email"]}'::jsonb,
+    jsonb_build_object('display_name', coalesce(v_display, split_part(v_email, '@', 1))),
+    now(),
+    now()
+  );
+
+  insert into public.profiles (id, display_name, email, role, status)
+  values (v_user_id, v_display, v_email, v_role, 'active')
+  on conflict (id) do update set
+    display_name = coalesce(excluded.display_name, profiles.display_name),
+    email = excluded.email,
+    role = excluded.role,
+    status = 'active';
+
+  return v_user_id;
+end;
+$$;
+
 grant execute on function public.is_active_user() to anon, authenticated, service_role;
 grant execute on function public.is_superadmin() to anon, authenticated, service_role;
 grant execute on function public.is_platform_admin() to anon, authenticated, service_role;
@@ -250,6 +315,8 @@ grant execute on function public.can_edit_clan(uuid) to anon, authenticated, ser
 grant execute on function public.can_manage_clan(uuid) to anon, authenticated, service_role;
 revoke all on function public.admin_update_account(uuid, text, text, text) from public, anon;
 grant execute on function public.admin_update_account(uuid, text, text, text) to authenticated, service_role;
+revoke all on function public.admin_create_account(text, text, text, text) from public, anon;
+grant execute on function public.admin_create_account(text, text, text, text) to authenticated, service_role;
 
 -- ---------- 3. 触发器 ----------
 

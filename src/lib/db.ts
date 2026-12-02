@@ -579,6 +579,23 @@ export async function updateAccount(
   if (error) throw error
 }
 
+/** 超级管理员创建账号：邮箱已确认，创建后可直接使用初始密码登录 */
+export async function createAccount(input: {
+  email: string
+  password: string
+  display_name: string
+  role: GlobalRole
+}): Promise<string> {
+  const { data, error } = await supabase.rpc('admin_create_account', {
+    p_email: input.email.trim().toLowerCase(),
+    p_password: input.password,
+    p_display_name: input.display_name.trim(),
+    p_role: input.role,
+  })
+  if (error) throw error
+  return String(data)
+}
+
 export async function setPermission(
   clanId: string, userId: string, role: 'owner' | 'editor' | 'viewer', memberId: string | null = null,
 ): Promise<void> {

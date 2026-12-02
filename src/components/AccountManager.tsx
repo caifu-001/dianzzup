@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { X, ShieldCheck, Search, RefreshCw, UserCog } from 'lucide-react'
+import { X, ShieldCheck, Search, RefreshCw, UserCog, UserPlus } from 'lucide-react'
 import type { AccountStatus, Clan, ClanPermission, GlobalRole, Profile } from '../lib/types'
-import { listAccounts, listAllPermissions, updateAccount } from '../lib/db'
+import { listAccounts, listAllPermissions, updateAccount, createAccount } from '../lib/db'
 
 interface Props {
   clans: Clan[]
@@ -34,6 +34,11 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [savingId, setSavingId] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [newAccount, setNewAccount] = useState({
+    email: '', display_name: '', role: 'viewer' as GlobalRole, password: '', confirm: '',
+  })
 
   async function load() {
     setLoading(true)
@@ -112,6 +117,47 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
     }
   }
 
+  function randomPassword() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%'
+    const values = new Uint32Array(12)
+    crypto.getRandomValues(values)
+    return Array.from(values, (n) => chars[n % chars.length]).join('')
+  }
+
+  async function submitCreate() {
+    const email = newAccount.email.trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      onToast('请填写正确的邮箱地址', true)
+      return
+    }
+    if (newAccount.password.length < 6) {
+      onToast('初始密码至少 6 位', true)
+      return
+    }
+    if (newAccount.password !== newAccount.confirm) {
+      onToast('两次输入的密码不一致', true)
+      return
+    }
+    setSubmitting(true)
+    try {
+      await createAccount({
+        email,
+        password: newAccount.password,
+        display_name: newAccount.display_name.trim() || email.split('@')[0],
+        role: newAccount.role,
+      })
+      onToast('账号已创建，可使用初始密码登录')
+      setCreating(false)
+      setNewAccount({ email: '', display_name: '', role: 'viewer', password: '', confirm: '' })
+      await load()
+      await onUpdated()
+    } catch (e) {
+      onToast((e as Error).message, true)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   function permissionSummary(userId: string) {
     const list = permsByUser.get(userId) || []
     if (list.length === 0) return '未分配族谱权限'
@@ -130,7 +176,7 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
         <div className="notice">
           <ShieldCheck size={16} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
-            <b>767142066@qq.com</b> 为超级管理员，可管理全部账号与族谱。普通账号在登录页注册后默认为<b>浏览者</b>，由超级管理员在此设置角色并启用/停用；停用账号立即失去创建和编辑权限。
+            <b>767142066@qq.com</b> 为超级管理员，可管理全部账号与族谱。可直接创建账号（邮箱已确认，立即可登录），也可让用户在登录页自行注册；新账号默认<b>浏览者</b>，由超级管理员在此设置角色并启用/停用。停用账号立即失去创建和编辑权限。
             至少保留一名启用状态的超级管理员，且不能修改自己的角色或状态。
           </div>
         </div>
@@ -142,7 +188,58 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
               placeholder="搜索邮箱、昵称或角色…" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           <button className="btn" onClick={() => void load()}><RefreshCw size={14} /> 刷新</button>
+          <button className="btn btn-primary" onClick={() => setCreating((v) => !v)}><UserPlus size={14} /> {creating ? '收起表单' : '创建账号'}</button>
         </div>
+
+        {creating && (
+          <div style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 14, background: '#fbf7ee', marginBottom: 14 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--vermilion)', marginBottom: 10 }}>新建账号</div>
+            <div className="row" style={{ marginBottom: 8 }}>
+              <div className="field" style={{ flex: 2, minWidth: 180 }}>
+                <label className="label" style={{ fontSize: 11 }}>邮箱 *</label>
+                <input className="input" type="email" placeholder="name@example.com"
+                  value={newAccount.email} onChange={(e) => setNewAccount({ ...newAccount, email: e.target.value })} />
+              </div>
+              <div className="field" style={{ flex: 1, minWidth: 130 }}>
+                <label className="label" style={{ fontSize: 11 }}>昵称</label>
+                <input className="input" placeholder="留空则取邮箱前缀"
+                  value={newAccount.display_name} onChange={(e) => setNewAccount({ ...newAccount, display_name: e.target.value })} />
+              </div>
+              <div className="field" style={{ flex: '0 0 130px' }}>
+                <label className="label" style={{ fontSize: 11 }}>平台角色</label>
+                <select className="select" value={newAccount.role}
+                  onChange={(e) => setNewAccount({ ...newAccount, role: e.target.value as GlobalRole })}>
+                  <option value="viewer">浏览者</option>
+                  <option value="editor">编辑者</option>
+                  <option value="manager">管理员</option>
+                  <option value="admin">超级管理员</option>
+                </select>
+              </div>
+            </div>
+            <div className="row" style={{ marginBottom: 8 }}>
+              <div className="field" style={{ flex: 1, minWidth: 160 }}>
+                <label className="label" style={{ fontSize: 11 }}>初始密码 *（至少 6 位）</label>
+                <input className="input" type="text" value={newAccount.password}
+                  onChange={(e) => setNewAccount({ ...newAccount, password: e.target.value })} />
+              </div>
+              <div className="field" style={{ flex: 1, minWidth: 160 }}>
+                <label className="label" style={{ fontSize: 11 }}>确认密码 *</label>
+                <input className="input" type="text" value={newAccount.confirm}
+                  onChange={(e) => setNewAccount({ ...newAccount, confirm: e.target.value })} />
+              </div>
+              <button className="btn" style={{ alignSelf: 'flex-end' }} onClick={() => {
+                const pwd = randomPassword()
+                setNewAccount((prev) => ({ ...prev, password: pwd, confirm: pwd }))
+              }}><RefreshCw size={14} /> 随机生成</button>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button className="btn" onClick={() => setCreating(false)}>取消</button>
+              <button className="btn btn-primary" disabled={submitting} onClick={() => void submitCreate()}>
+                {submitting ? '创建中…' : '创建账号'}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14, fontSize: 12, color: 'var(--ink-soft)' }}>
           <span>账号总数：<b style={{ color: 'var(--ink)' }}>{accounts.length}</b></span>
