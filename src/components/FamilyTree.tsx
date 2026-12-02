@@ -16,11 +16,12 @@ const CARD_W = 148
 const CARD_H = 82
 const SPOUSE_W = 116
 const COUPLE_GAP = 62
-const ROW_H = 130
+const ROW_H = 142
 const TOP_PAD = 34
 const BOTTOM_PAD = 46
 const MIN_X = 174
-const H_GAP = 34
+const CHILD_GAP = 22
+const FAMILY_GAP = 64
 
 interface SpouseView {
   key: string
@@ -191,30 +192,55 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
     childrenOf.set(parentId, arr)
   }
 
-  // 按世代从左到右排序：父辈尽量居中于子嗣上方。
-  const visited = new Set<string>()
-  let leaf = 0
-  function visit(id: string) {
-    if (visited.has(id)) return
-    visited.add(id)
+  // 以「家庭」为单位布局：每个家庭的子女整体居中排在父母正下方，家庭之间横向排开。
+  const widthCache = new Map<string, number>()
+  const measuring = new Set<string>()
+  function measure(id: string): number {
+    const cached = widthCache.get(id)
+    if (cached !== undefined) return cached
+    if (measuring.has(id)) return unitById.get(id)?.width ?? 0
+    measuring.add(id)
+    const unit = unitById.get(id)!
     const kids = (childrenOf.get(id) || []).filter((k) => unitById.has(k))
-    if (kids.length === 0) {
-      unitById.get(id)!.x = MIN_X + leaf * (CARD_W + H_GAP)
-      leaf++
-      return
+    let w = unit.width
+    if (kids.length) {
+      const kidsWidth = kids.reduce((s, k) => s + measure(k), 0) + (kids.length - 1) * CHILD_GAP
+      w = Math.max(w, kidsWidth)
     }
-    for (const kid of kids) visit(kid)
-    const positioned = kids.map((k) => unitById.get(k)).filter(Boolean) as Unit[]
-    if (positioned.length === 0) {
-      unitById.get(id)!.x = MIN_X + leaf * (CARD_W + H_GAP)
-      leaf++
-    } else {
-      unitById.get(id)!.x = (positioned[0].x + positioned[positioned.length - 1].x) / 2
+    measuring.delete(id)
+    widthCache.set(id, w)
+    return w
+  }
+  for (const unit of units) measure(unit.id)
+
+  const placed = new Set<string>()
+  function place(id: string, left: number) {
+    if (placed.has(id)) return
+    placed.add(id)
+    const unit = unitById.get(id)!
+    const w = widthCache.get(id)!
+    unit.x = left + (w - unit.width) / 2
+    const kids = (childrenOf.get(id) || []).filter((k) => unitById.has(k))
+    if (kids.length) {
+      const kidsWidth = kids.reduce((s, k) => s + widthCache.get(k)!, 0) + (kids.length - 1) * CHILD_GAP
+      let x = left + (w - kidsWidth) / 2
+      for (const kid of kids) {
+        place(kid, x)
+        x += widthCache.get(kid)! + CHILD_GAP
+      }
     }
   }
+  let cursor = MIN_X
   const roots = units.filter((u) => !parentOf.has(u.id))
-  for (const root of roots) visit(root.id)
-  for (const unit of units) if (!visited.has(unit.id)) visit(unit.id)
+  for (const root of roots) {
+    place(root.id, cursor)
+    cursor += widthCache.get(root.id)! + FAMILY_GAP
+  }
+  for (const unit of units) {
+    if (placed.has(unit.id)) continue
+    place(unit.id, cursor)
+    cursor += widthCache.get(unit.id)! + FAMILY_GAP
+  }
 
   // 左侧分层：字辈中配置了但尚无成员的代也保留空行，效果与手绘族谱一致。
   const generationSet = new Set<number>(members.map((m) => m.generation))
@@ -226,16 +252,6 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
   for (const unit of units) {
     const row = rowOfGen.get(unit.member.generation) ?? 0
     unit.y = TOP_PAD + row * ROW_H
-  }
-
-  // 同一行内按家庭单位宽度纠正重叠。
-  for (const g of generations) {
-    const rowUnits = units.filter((u) => u.member.generation === g).sort((a, b) => a.x - b.x)
-    let cursor = MIN_X
-    for (const unit of rowUnits) {
-      if (unit.x < cursor) unit.x = cursor
-      cursor = unit.x + unit.width + H_GAP
-    }
   }
 
   const maxRight = units.reduce((mx, u) => Math.max(mx, u.x + u.width), MIN_X + 600)
@@ -383,8 +399,8 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
               const sx = spouseCardX(unit, first.spouseIndex!)
               const anchorX = (unit.x + CARD_W + sx) / 2
               const anchorY = unit.y + CARD_H / 2
-              // 各家庭错开高度，防止相邻家庭的横线连成一条；同时远离字辈分隔虚线。
-              const busY = Math.min(...kids.map((k) => k.y)) - 30 - (familyKeys.indexOf(key) % 3) * 8
+              // 家庭块已彼此分开，横线固定在父母卡片正下方、子女卡片上方。
+              const busY = unit.y + CARD_H + 26
               const centers = kids.map((k) => k.x + CARD_W / 2).sort((a, b) => a - b)
               // 横向分支必须同时覆盖夫妻锚点，否则单子女时线宽为 0，看起来像断线。
               const minX = Math.min(anchorX, centers[0])
@@ -404,8 +420,8 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
                     )
                   })}
                   {minX < maxX && (
-                    <text x={(minX + maxX) / 2} y={busY - 6} textAnchor="middle" fontSize="10" fill={color}>
-                      {first.parentLabel || '子女'}{first.order ? ` · 第${first.order}任子女` : ' · 子女'}
+                    <text x={(minX + maxX) / 2} y={busY - 7} textAnchor="middle" fontSize="9" fill={color}>
+                      {first.order ? `第${first.order}任子女` : '子女'}
                     </text>
                   )}
                 </g>
