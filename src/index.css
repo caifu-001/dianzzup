@@ -283,7 +283,53 @@ button { cursor: pointer; }
 }
 .toast.error { background: var(--vermilion); }
 
+/* ---------- 地域图谱 ---------- */
+.geo-atlas { padding: 16px; }
+.geo-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.geo-head h3 { margin: 0; font-size: 17px; color: var(--vermilion); }
+.geo-sub { font-size: 12px; color: var(--ink-soft); margin-top: 5px; }
+.geo-stats { display: flex; gap: 14px; font-size: 12px; color: var(--ink-soft); flex-wrap: wrap; }
+.geo-stats b { font-size: 16px; color: var(--vermilion); margin-right: 3px; }
+.geo-search { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; margin-bottom: 14px; }
+.geo-search > svg { color: var(--gold); flex: none; }
+.geo-search .input { border: none; padding: 4px 0; background: transparent; }
+.geo-crumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-bottom: 14px; }
+.geo-crumbs > button, .geo-crumb button { border: none; background: transparent; color: var(--ink-soft); font-size: 13px; padding: 5px 8px; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; }
+.geo-crumbs > button:hover, .geo-crumb button:hover { background: #faf4e6; }
+.geo-crumbs > button.active, .geo-crumb button.active { color: var(--vermilion); font-weight: 700; }
+.geo-crumb { display: inline-flex; align-items: center; gap: 2px; color: #b7a78f; }
+.geo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.geo-tile { position: relative; text-align: left; border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px 14px; min-height: 96px; display: flex; flex-direction: column; gap: 4px; transition: transform 0.15s, box-shadow 0.15s; }
+.geo-tile:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(90,55,25,0.12); }
+.geo-tile-name { font-size: 15px; font-weight: 700; color: var(--ink); padding-right: 34px; }
+.geo-tile-count { position: absolute; right: 13px; top: 11px; font-size: 22px; font-weight: 900; line-height: 1; }
+.geo-tile-bar { display: block; height: 4px; border-radius: 3px; background: #eee6d6; overflow: hidden; margin: 4px 0 2px; }
+.geo-tile-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--gold), var(--vermilion)); border-radius: 3px; }
+.geo-tile-sub { font-size: 11px; color: #9c8c76; }
+.geo-section { margin-top: 6px; }
+.geo-section-title { font-size: 13px; font-weight: 700; color: var(--ink-soft); padding: 8px 0 10px; border-bottom: 1px solid #eee6d6; }
+.geo-hits { display: flex; flex-direction: column; }
+.geo-hit { display: flex; align-items: center; gap: 8px; border: none; border-bottom: 1px solid #f2ece0; background: transparent; padding: 10px 6px; text-align: left; font-size: 13px; color: var(--ink); }
+.geo-hit:hover { background: #faf5e9; }
+.geo-hit > svg:first-child { color: var(--vermilion); flex: none; }
+.geo-hit span { flex: 1; }
+.geo-hit b { color: var(--vermilion); font-size: 12px; }
+.geo-member-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; padding-top: 10px; }
+.geo-member { display: flex; align-items: center; gap: 10px; border: 1px solid #eee6d6; border-radius: 8px; background: #fffefb; padding: 10px 12px; text-align: left; }
+.geo-member:hover { border-color: var(--gold); background: #fffaf0; }
+.geo-dot { width: 8px; height: 8px; border-radius: 50%; background: #a3947d; flex: none; }
+.geo-dot.male { background: var(--blue); }
+.geo-dot.female { background: #b75656; }
+.geo-member-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.geo-member-main b { font-size: 14px; }
+.geo-member-main small { font-size: 11px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.geo-member-place { font-size: 11px; color: #9c8c76; max-width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.geo-empty-inline { font-size: 12px; color: #9c8c76; padding: 12px 0; }
+
 @media (max-width: 720px) {
+  .geo-atlas { padding: 12px; }
+  .geo-stats { gap: 8px; }
+  .geo-member-list { grid-template-columns: 1fr; }
   .main-wrap { padding: 16px 12px 40px; }
   .topbar { padding: 0 12px; }
   .topbar-brand { font-size: 16px; }

@@ -19,6 +19,7 @@ import MemberForm from './components/MemberForm'
 import MemberDetail from './components/MemberDetail'
 import PermissionPanel from './components/PermissionPanel'
 import RelationManager from './components/RelationManager'
+import GeoAtlas from './components/GeoAtlas'
 
 function AuthPage({ onClose }: { onClose: () => void }) {
   const [mode, setMode] = useState<'login' | 'signup'>('login')
@@ -95,7 +96,7 @@ export default function App() {
   const [marriages, setMarriages] = useState<Marriage[]>([])
   const [canEdit, setCanEdit] = useState(false)
   const [canManage, setCanManage] = useState(false)
-  const [view, setView] = useState<'tree' | 'list'>('tree')
+  const [view, setView] = useState<'tree' | 'list' | 'geo'>('tree')
   const [query, setQuery] = useState('')
   const [genFilter, setGenFilter] = useState('')
   const [initialLoading, setInitialLoading] = useState(true)
@@ -328,6 +329,7 @@ export default function App() {
           <div className="tabs">
             <button className={view === 'tree' ? 'active' : ''} onClick={() => setView('tree')}><Network size={15} /> 世系图</button>
             <button className={view === 'list' ? 'active' : ''} onClick={() => setView('list')}><List size={15} /> 成员名录</button>
+            <button className={view === 'geo' ? 'active' : ''} onClick={() => setView('geo')}><MapPin size={15} /> 地域图谱</button>
           </div>
           <div className="spacer" />
           {refreshing && <span style={{ fontSize: 11, color: 'var(--ink-soft)' }}>更新中…</span>}
@@ -402,6 +404,15 @@ export default function App() {
               generationNames={clan.generation_names}
               onSelect={setSelected}
               selectedId={selected?.id}
+            />
+          </div>
+        ) : view === 'geo' ? (
+          <div className="card">
+            <GeoAtlas
+              members={members}
+              marriages={marriages}
+              generationNames={clan.generation_names}
+              onSelect={setSelected}
             />
           </div>
         ) : (
