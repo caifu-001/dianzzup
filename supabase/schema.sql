@@ -175,11 +175,33 @@ begin
 end;
 $$;
 
+create or replace function public.can_view_clan(p_clan_id uuid)
+returns boolean language plpgsql security definer set search_path = public stable as $$
+begin
+  if auth.uid() is null or not public.is_active_user() then
+    return false;
+  end if;
+  if public.is_superadmin() then
+    return true;
+  end if;
+  if exists (
+    select 1 from public.clan_permissions
+     where clan_id = p_clan_id and user_id = auth.uid()
+  ) then
+    return true;
+  end if;
+  return exists (
+    select 1 from public.clan_permissions cp
+      join public.members m on m.id = cp.member_id
+     where cp.user_id = auth.uid() and m.clan_id = p_clan_id
+  );
+end;
+$$;
+
 create or replace function public.can_edit_clan(p_clan_id uuid)
 returns boolean language plpgsql security definer set search_path = public stable as $$
 begin
   return public.is_superadmin()
-      or public.is_platform_admin()
       or public.has_clan_role(p_clan_id, array['owner', 'editor']);
 end;
 $$;
@@ -188,7 +210,6 @@ create or replace function public.can_manage_clan(p_clan_id uuid)
 returns boolean language plpgsql security definer set search_path = public stable as $$
 begin
   return public.is_superadmin()
-      or public.is_platform_admin()
       or public.has_clan_role(p_clan_id, array['owner']);
 end;
 $$;
@@ -417,7 +438,9 @@ create policy "profiles_admin_delete" on public.profiles for delete using (publi
 
 -- clans
 drop policy if exists "clans_select_all" on public.clans;
-create policy "clans_select_all" on public.clans for select using (true);
+drop policy if exists "clans_select_scoped" on public.clans;
+create policy "clans_select_scoped" on public.clans for select to authenticated
+  using (public.can_view_clan(id));
 drop policy if exists "clans_insert_auth" on public.clans;
 create policy "clans_insert_auth" on public.clans for insert to authenticated
   with check (created_by = auth.uid() and public.is_active_user());
@@ -428,7 +451,9 @@ create policy "clans_delete" on public.clans for delete to authenticated using (
 
 -- members
 drop policy if exists "members_select_all" on public.members;
-create policy "members_select_all" on public.members for select using (true);
+drop policy if exists "members_select_scoped" on public.members;
+create policy "members_select_scoped" on public.members for select to authenticated
+  using (public.can_view_clan(clan_id));
 drop policy if exists "members_insert" on public.members;
 create policy "members_insert" on public.members for insert to authenticated
   with check (public.can_edit_clan(clan_id));
@@ -441,7 +466,9 @@ create policy "members_delete" on public.members for delete to authenticated
 
 -- marriages
 drop policy if exists "marriages_select_all" on public.marriages;
-create policy "marriages_select_all" on public.marriages for select using (true);
+drop policy if exists "marriages_select_scoped" on public.marriages;
+create policy "marriages_select_scoped" on public.marriages for select to authenticated
+  using (public.can_view_clan(clan_id));
 drop policy if exists "marriages_insert" on public.marriages;
 create policy "marriages_insert" on public.marriages for insert to authenticated
   with check (public.can_edit_clan(clan_id));
@@ -454,7 +481,9 @@ create policy "marriages_delete" on public.marriages for delete to authenticated
 
 -- relationships（旧）
 drop policy if exists "relations_select_all" on public.relationships;
-create policy "relations_select_all" on public.relationships for select using (true);
+drop policy if exists "relations_select_scoped" on public.relationships;
+create policy "relations_select_scoped" on public.relationships for select to authenticated
+  using (public.can_view_clan(clan_id));
 drop policy if exists "relations_insert" on public.relationships;
 create policy "relations_insert" on public.relationships for insert to authenticated
   with check (public.can_edit_clan(clan_id));

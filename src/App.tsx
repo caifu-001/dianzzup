@@ -402,11 +402,14 @@ export default function App() {
         {!clan ? (
           <div className="card" style={{ padding: 60, textAlign: 'center' }}>
             <div style={{ fontSize: 48, marginBottom: 14 }}>📜</div>
-            <h2 style={{ margin: '0 0 8px' }}>尚未创建族谱</h2>
+            <h2 style={{ margin: '0 0 8px' }}>{user ? '暂无可查看的族谱' : '请先登录'}</h2>
             <p style={{ color: 'var(--ink-soft)', marginBottom: 20 }}>
-              {user ? '创建你的第一部族谱，开始记录家族血脉' : '登录后即可创建族谱，当前可先浏览示例数据'}
+              {user
+                ? '当前账号还没有被授权任何族谱，请联系超级管理员在「账号管理」中分配；也可以自己创建一部族谱。'
+                : '根据权限设置，未登录访客无法查看族谱。请登录后查看你有权限的族谱。'}
             </p>
             {user && <button className="btn btn-primary" onClick={() => setClanModal(true)}><Plus size={16} /> 创建族谱</button>}
+            {!user && <button className="btn btn-primary" onClick={() => setAuthOpen(true)}><LogIn size={16} /> 登录 / 注册</button>}
           </div>
         ) : view === 'tree' ? (
           <div className="card">

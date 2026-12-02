@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { X, ShieldCheck, Search, RefreshCw, UserCog, UserPlus } from 'lucide-react'
-import type { AccountStatus, Clan, ClanPermission, GlobalRole, Profile } from '../lib/types'
-import { listAccounts, listAllPermissions, updateAccount, createAccount } from '../lib/db'
+import type { AccountStatus, Clan, ClanPermission, ClanRole, GlobalRole, Member, Profile } from '../lib/types'
+import { listAccounts, listAllPermissions, updateAccount, createAccount, setPermission, removePermission, listMembers } from '../lib/db'
 
 interface Props {
   clans: Clan[]
@@ -36,6 +36,9 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
   const [savingId, setSavingId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [expandedPerm, setExpandedPerm] = useState<string | null>(null)
+  const [membersByClan, setMembersByClan] = useState<Record<string, Member[]>>({})
+  const [permBusy, setPermBusy] = useState<string | null>(null)
   const [newAccount, setNewAccount] = useState({
     email: '', display_name: '', role: 'viewer' as GlobalRole, password: '', confirm: '',
   })
@@ -46,6 +49,11 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
       const [a, p] = await Promise.all([listAccounts(), listAllPermissions()])
       setAccounts(a)
       setPerms(p)
+      const memberMap: Record<string, Member[]> = {}
+      await Promise.all(clans.map(async (c) => {
+        try { memberMap[c.id] = await listMembers(c.id) } catch { memberMap[c.id] = [] }
+      }))
+      setMembersByClan(memberMap)
       const next: Record<string, Draft> = {}
       for (const item of a) {
         next[item.id] = {
@@ -160,9 +168,43 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
 
   function permissionSummary(userId: string) {
     const list = permsByUser.get(userId) || []
-    if (list.length === 0) return '未分配族谱权限'
-    const parts = list.slice(0, 3).map((p) => clanNameById.get(p.clan_id) || '未命名族谱')
+    if (list.length === 0) return '未分配族谱权限（该账号登录后看不到任何族谱）'
+    const parts = list.slice(0, 3).map((p) => {
+      const name = clanNameById.get(p.clan_id) || '未命名族谱'
+      const role = p.role === 'owner' ? '所有者' : p.role === 'editor' ? '编辑' : '只读'
+      return `${name}（${role}）`
+    })
     return `${list.length} 个族谱：${parts.join('、')}${list.length > 3 ? '…' : ''}`
+  }
+
+  async function grant(userId: string, clanId: string, role: ClanRole, memberId: string | null) {
+    const key = `${userId}:${clanId}`
+    setPermBusy(key)
+    try {
+      await setPermission(clanId, userId, role, memberId)
+      onToast('族谱权限已保存')
+      await load()
+    } catch (e) {
+      onToast((e as Error).message, true)
+    } finally {
+      setPermBusy(null)
+    }
+  }
+
+  async function revoke(userId: string, clanId: string) {
+    const row = (permsByUser.get(userId) || []).find((p) => p.clan_id === clanId)
+    if (!row) return
+    const key = `del:${userId}:${clanId}`
+    setPermBusy(key)
+    try {
+      await removePermission(row.id)
+      onToast('已移除该族谱授权')
+      await load()
+    } catch (e) {
+      onToast((e as Error).message, true)
+    } finally {
+      setPermBusy(null)
+    }
   }
 
   return (
@@ -177,7 +219,8 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
           <ShieldCheck size={16} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
             <b>767142066@qq.com</b> 为超级管理员，可管理全部账号与族谱。可直接创建账号（邮箱已确认，立即可登录），也可让用户在登录页自行注册；新账号默认<b>浏览者</b>，由超级管理员在此设置角色并启用/停用。停用账号立即失去创建和编辑权限。
-            至少保留一名启用状态的超级管理员，且不能修改自己的角色或状态。
+            至少保留一名启用状态的超级管理员，且不能修改自己的角色或状态。<br />
+            <b>可见范围</b>：未登录访客看不到任何族谱；超级管理员可见全部；其余账号（含管理员）只可见<b>下方「管理可查看的族谱」中已授权的族谱</b>。要让其只能查看自己的族谱，只授权该族谱并设为「只读」即可。
           </div>
         </div>
 
@@ -302,6 +345,61 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
                     </button>
                   </div>
                   {isSelf && <div style={{ fontSize: 11, color: '#9c8c76', marginTop: 6 }}>当前账号不可修改角色或状态，避免误操作导致无人可管理。</div>}
+
+                  <div style={{ marginTop: 10, borderTop: '1px dashed var(--line)', paddingTop: 10 }}>
+                    <button className="btn btn-sm" onClick={() => setExpandedPerm((v) => v === item.id ? null : item.id)}>
+                      {expandedPerm === item.id ? '收起族谱授权' : `管理可查看的族谱（${(permsByUser.get(item.id) || []).length}）`}
+                    </button>
+                    {expandedPerm === item.id && (
+                      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div style={{ fontSize: 11, color: 'var(--ink-soft)', lineHeight: 1.6 }}>
+                          未授权的族谱对该账号<b>完全不可见</b>。只勾选其本人族谱并设为「只读」，即可实现只能查看自己的族谱。
+                          绑定成员后，该账号登录即以该成员为中心录入上下代。
+                        </div>
+                        {clans.length === 0 && <div style={{ fontSize: 12, color: '#9c8c76' }}>当前没有可授权的族谱。</div>}
+                        {clans.map((c) => {
+                          const row = (permsByUser.get(item.id) || []).find((p) => p.clan_id === c.id)
+                          const key = `${item.id}:${c.id}`
+                          return (
+                            <div key={c.id} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center',
+                              border: '1px solid var(--line)', borderRadius: 8, padding: 8, background: '#fffdf8' }}>
+                              <div style={{ flex: 1, minWidth: 120, fontSize: 12, color: 'var(--ink)' }}>
+                                {c.surname ? `${c.surname}氏 · ` : ''}{c.name}
+                              </div>
+                              <select className="select" style={{ flex: '0 0 110px' }}
+                                value={row?.role ?? ''}
+                                disabled={permBusy === key}
+                                onChange={(e) => {
+                                  const v = e.target.value
+                                  if (!v) {
+                                    if (row) void revoke(item.id, c.id)
+                                  } else {
+                                    void grant(item.id, c.id, v as ClanRole, row?.member_id ?? null)
+                                  }
+                                }}>
+                                <option value="">未授权</option>
+                                <option value="viewer">只读</option>
+                                <option value="editor">编辑</option>
+                                <option value="owner">所有者</option>
+                              </select>
+                              {row && (
+                                <select className="select" style={{ flex: '0 0 160px' }}
+                                  value={row.member_id || ''}
+                                  disabled={permBusy === key}
+                                  onChange={(e) => void grant(item.id, c.id, row.role, e.target.value || null)}>
+                                  <option value="">不绑定成员</option>
+                                  {(membersByClan[c.id] || []).map((m) => (
+                                    <option key={m.id} value={m.id}>{m.name}（第{m.generation}代）</option>
+                                  ))}
+                                </select>
+                              )}
+                              {permBusy === key && <span style={{ fontSize: 11, color: 'var(--ink-soft)' }}>保存中…</span>}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )
             })}
