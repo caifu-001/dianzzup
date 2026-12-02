@@ -4,13 +4,16 @@ import type { MarriageDraft, ChildDraft, Gender, Member } from '../lib/types'
 import { uploadPhoto } from '../lib/db'
 import AreaSelect from './AreaSelect'
 import DateField from './DateField'
-import { parseDateValue, encodeDateValue } from '../lib/format'
+import { parseDateValue, encodeDateValue, generationNameLabel } from '../lib/format'
 
 interface Props {
   owner: Member | null
   drafts: MarriageDraft[]
   onChange: (drafts: MarriageDraft[]) => void
   isFemale: boolean
+  /** 当前成员代次；新增子女会自动归入下一代的对应字辈 */
+  generation?: number
+  generationNames?: string
 }
 
 const CHINESE_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
@@ -38,9 +41,11 @@ export function emptyMarriage(order: number): MarriageDraft {
   }
 }
 
-export default function MarriageEditor({ owner, drafts, onChange, isFemale }: Props) {
+export default function MarriageEditor({ owner, drafts, onChange, isFemale, generation, generationNames }: Props) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [uploading, setUploading] = useState<Record<string, boolean>>({})
+  const childGeneration = (generation ?? owner?.generation ?? 1) + 1
+  const childGenName = generationNameLabel(generationNames, childGeneration)
 
   function patchMarriage(key: string, patch: Partial<MarriageDraft>) {
     onChange(drafts.map((d) => d.key === key ? { ...d, ...patch } : d))
@@ -178,8 +183,13 @@ export default function MarriageEditor({ owner, drafts, onChange, isFemale }: Pr
 
                 {/* 子女列表 */}
                 <div style={{ marginTop: 8, paddingTop: 10, borderTop: '1px dashed var(--line)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>第{orderLabel(idx + 1)}任的子女</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>
+                      第{orderLabel(idx + 1)}任的子女
+                      <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--vermilion)', marginLeft: 8 }}>
+                        归入第{childGeneration}代{childGenName ? ` · ${childGenName}` : ''}
+                      </span>
+                    </span>
                     <button type="button" className="btn btn-sm" onClick={() => addChild(m.key)}><UserPlus size={13} /> 添加子女</button>
                   </div>
                   {m.children.length === 0 && (

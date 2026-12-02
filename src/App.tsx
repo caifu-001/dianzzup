@@ -449,7 +449,7 @@ export default function App() {
       {formOpen && clan && (
         <MemberForm members={members} marriages={marriages} initial={editing} defaultGeneration={defaultGen}
           focusMemberId={boundMemberId}
-          generationName={generationNameAt(clan.generation_names, editing?.generation ?? defaultGen ?? 1)}
+          generationNames={clan.generation_names}
           onSave={handleSaveMember} onClose={() => { setFormOpen(false); setEditing(null); setDefaultGen(undefined) }} />
       )}
 

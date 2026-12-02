@@ -44,6 +44,13 @@ export function generationNameAt(v: string | null | undefined, gen: number): str
   return names[gen - 1] || ''
 }
 
+/** 某代的字辈全称，如「政字辈」；无则返回空 */
+export function generationNameLabel(v: string | null | undefined, gen: number): string {
+  const name = generationNameAt(v, gen)
+  if (!name) return ''
+  return name.endsWith('字辈') ? name : `${name}字辈`
+}
+
 // ---------- 地址 ----------
 
 /** 编码字符串 → { province, city, district }；旧版纯文本归入 province */

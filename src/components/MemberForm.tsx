@@ -7,7 +7,7 @@ import MarriageEditor from './MarriageEditor'
 import AreaSelect from './AreaSelect'
 import GenerationSelect from './GenerationSelect'
 import DateField from './DateField'
-import { parseDateValue, encodeDateValue, isAliveFromDate } from '../lib/format'
+import { parseDateValue, encodeDateValue, isAliveFromDate, generationNameLabel } from '../lib/format'
 
 interface Props {
   members: Member[]
@@ -16,8 +16,8 @@ interface Props {
   defaultGeneration?: number
   /** 以该成员为中心录入（账号绑定成员），其子女选项默认只列本支候选 */
   focusMemberId?: string | null
-  /** 当前辈分对应的字辈字（用于录入提示） */
-  generationName?: string
+  /** 族谱字辈排序，如「政|贤|圣|顺」；用于辈分下拉与子女代次提示 */
+  generationNames?: string
   onSave: (input: MemberInput, drafts: MarriageDraft[], linkedChildIds: string[]) => Promise<void>
   onClose: () => void
 }
@@ -46,7 +46,7 @@ function marriageToDraft(m: Marriage, children: Member[]): MarriageDraft {
   }
 }
 
-export default function MemberForm({ members, marriages, initial, defaultGeneration, focusMemberId, generationName, onSave, onClose }: Props) {
+export default function MemberForm({ members, marriages, initial, defaultGeneration, focusMemberId, generationNames, onSave, onClose }: Props) {
   const [form, setForm] = useState<MemberInput>(() => initial
     ? {
         name: initial.name, gender: initial.gender, id_card: initial.id_card || '',
@@ -168,12 +168,11 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
           </div>
           <div className="row">
             <div style={{ flex: 1, minWidth: 0 }}>
-              <GenerationSelect value={form.generation} onChange={(g) => set('generation', g)} />
-              {generationName && (
-                <div style={{ fontSize: 11, color: 'var(--vermilion)', marginTop: 4 }}>
-                  本代字辈：「{generationName}」—— 姓名中建议含此字
-                </div>
-              )}
+              <GenerationSelect
+                value={form.generation}
+                onChange={(g) => set('generation', g)}
+                generationNames={generationNames}
+              />
             </div>
             <DateField kind="birth" label="出生日期" value={form.birth_date}
               parse={parseDateValue} encode={encodeDateValue}
@@ -187,14 +186,20 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
               <label className="label">父亲</label>
               <select className="select" value={form.father_id || ''} onChange={(e) => set('father_id', e.target.value || null)}>
                 <option value="">— 无 —</option>
-                {fatherOptions.map((m) => <option key={m.id} value={m.id}>{m.name}（第{m.generation}代）</option>)}
+                {fatherOptions.map((m) => {
+                  const name = generationNameLabel(generationNames, m.generation)
+                  return <option key={m.id} value={m.id}>{m.name}（第{m.generation}代{name ? ` · ${name}` : ''}）</option>
+                })}
               </select>
             </div>
             <div className="field">
               <label className="label">母亲</label>
               <select className="select" value={form.mother_id || ''} onChange={(e) => set('mother_id', e.target.value || null)}>
                 <option value="">— 无 —</option>
-                {motherOptions.map((m) => <option key={m.id} value={m.id}>{m.name}（第{m.generation}代）</option>)}
+                {motherOptions.map((m) => {
+                  const name = generationNameLabel(generationNames, m.generation)
+                  return <option key={m.id} value={m.id}>{m.name}（第{m.generation}代{name ? ` · ${name}` : ''}）</option>
+                })}
               </select>
             </div>
           </div>
@@ -213,7 +218,9 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
                   <label key={m.id} className={`btn btn-sm ${checked ? 'btn-primary' : ''}`} style={{ cursor: 'pointer', fontWeight: checked ? 600 : 400 }}>
                     <input type="checkbox" checked={checked} style={{ display: 'none' }}
                       onChange={(e) => setLinkedChildren((ids) => e.target.checked ? [...ids, m.id] : ids.filter((x) => x !== m.id))} />
-                    {m.name} <span style={{ fontSize: 10, opacity: 0.8 }}>第{m.generation}代</span>
+                    {m.name} <span style={{ fontSize: 10, opacity: 0.8 }}>
+                      第{m.generation}代{generationNameLabel(generationNames, m.generation) ? ` · ${generationNameLabel(generationNames, m.generation)}` : ''}
+                    </span>
                   </label>
                 )
               })}
@@ -253,7 +260,14 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
             </div>
           )}
 
-          <MarriageEditor owner={initial ?? null} drafts={drafts} onChange={setDrafts} isFemale={isFemale} />
+          <MarriageEditor
+            owner={initial ?? null}
+            drafts={drafts}
+            onChange={setDrafts}
+            isFemale={isFemale}
+            generation={form.generation}
+            generationNames={generationNames}
+          />
 
           {error && <div style={{ color: 'var(--vermilion)', fontSize: 13, margin: '12px 0 0' }}>{error}</div>}
           <div className="modal-foot">
