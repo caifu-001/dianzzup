@@ -23,11 +23,11 @@ do $$
 declare r record;
 begin
   for r in
-    select conname
-    from pg_constraint
-    where conrelid = 'public.profiles'::regclass
-      and contype = 'c'
-      and pg_get_constraintdef(conoid) ilike '%role%'
+    select c.conname
+    from pg_constraint c
+    where c.conrelid = 'public.profiles'::regclass
+      and c.contype = 'c'
+      and pg_get_constraintdef(c.oid) ilike '%role%'
   loop
     execute format('alter table public.profiles drop constraint %I', r.conname);
   end loop;
@@ -40,10 +40,10 @@ alter table public.profiles
 do $$
 begin
   if not exists (
-    select 1 from pg_constraint
-    where conrelid = 'public.profiles'::regclass
-      and contype = 'c'
-      and pg_get_constraintdef(conoid) ilike '%status%'
+    select 1 from pg_constraint c
+    where c.conrelid = 'public.profiles'::regclass
+      and c.contype = 'c'
+      and pg_get_constraintdef(c.oid) ilike '%status%'
   ) then
     alter table public.profiles
       add constraint profiles_status_check check (status in ('active', 'disabled'));
