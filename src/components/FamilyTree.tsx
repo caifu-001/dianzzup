@@ -13,10 +13,10 @@ interface Props {
 }
 
 const CARD_W = 148
-const CARD_H = 66
+const CARD_H = 82
 const SPOUSE_W = 116
 const COUPLE_GAP = 62
-const ROW_H = 112
+const ROW_H = 130
 const TOP_PAD = 34
 const BOTTOM_PAD = 46
 const MIN_X = 174
@@ -45,12 +45,15 @@ interface ChildEdge {
   marriageId?: string
   spouseIndex?: number
   order?: number
+  /** 父母姓名，直接显示在子女卡片上 */
+  parentLabel: string
 }
 
 interface Layout {
   units: Unit[]
   generations: number[]
   childEdges: ChildEdge[]
+  parentLabelByChild: Map<string, string>
   width: number
   height: number
 }
@@ -165,9 +168,18 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
     if (parentId && consumedSpouse.has(parentId)) parentId = consumedSpouse.get(parentId)!
     if (!parentId || parentId === child.id || !unitById.has(parentId)) continue
     parentOf.set(child.id, parentId)
+
+    // 父母姓名：优先取「夫妻卡片」上的双方，其次取成员档案里的父母字段。
+    const anchorUnit = anchor ? unitById.get(anchor.unitId) : undefined
+    const anchorSpouse = anchor && anchorUnit ? anchorUnit.spouses[anchor.spouseIndex] : undefined
+    const parentNames = anchorUnit
+      ? [anchorUnit.member.name, anchorSpouse?.name].filter(Boolean)
+      : [fatherId ? byId.get(fatherId)?.name : null, motherId ? byId.get(motherId)?.name : null].filter(Boolean) as string[]
+
     childEdges.push({
       from: parentId,
       to: child.id,
+      parentLabel: parentNames.join(' × '),
       ...(anchor ? { marriageId: anchor.marriageId, spouseIndex: anchor.spouseIndex, order: anchor.order } : {}),
     })
   }
@@ -229,7 +241,8 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
   const maxRight = units.reduce((mx, u) => Math.max(mx, u.x + u.width), MIN_X + 600)
   const width = maxRight + 60
   const height = TOP_PAD + generations.length * ROW_H + BOTTOM_PAD
-  return { units, generations, childEdges, width, height }
+  const parentLabelByChild = new Map(childEdges.map((e) => [e.to, e.parentLabel]))
+  return { units, generations, childEdges, parentLabelByChild, width, height }
 }
 
 function genderShort(m: Member) {
@@ -248,7 +261,7 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const dragging = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
 
-  const { units, generations, childEdges, width, height } = useMemo(
+  const { units, generations, childEdges, parentLabelByChild, width, height } = useMemo(
     () => buildLayout(members, marriages, generationNames),
     [members, marriages, generationNames],
   )
@@ -264,6 +277,17 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
     }
     return groups
   }, [childEdges])
+  // 每个夫妻家庭使用独立颜色与连线高度，避免相邻家庭的子嗣线在视觉上合并成一条长线。
+  const familyKeys = useMemo(() => [...marriageGroups.keys()], [marriageGroups])
+  const familyColor = (key: string) => ['#a68a5b', '#3f7585', '#8b6a9a', '#6f884a', '#b56a45'][familyKeys.indexOf(key) % 5]
+  const colorByChild = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const [key, edges] of marriageGroups) {
+      for (const edge of edges) map.set(edge.to, familyColor(key))
+    }
+    return map
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marriageGroups, familyKeys])
   const looseChildEdges = useMemo(
     () => childEdges.filter((e) => !e.marriageId || e.spouseIndex === undefined),
     [childEdges],
@@ -345,12 +369,12 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
                     {laneLabel(g, generationNames)}
                   </text>
                   <line x1="24" y1={y + ROW_H - 12} x2={width - 24} y2={y + ROW_H - 12}
-                    stroke="#c9b99c" strokeWidth="1" strokeDasharray="6 6" />
+                    stroke="#e6dccb" strokeWidth="1" strokeDasharray="6 6" />
                 </g>
               )
             })}
 
-            {/* 子嗣连线：从具体夫妻连线中点分出，可直接看出是哪一任配偶的子女 */}
+            {/* 子嗣连线：每个家庭独立高度与颜色，从具体夫妻连线中点分出 */}
             {[...marriageGroups.entries()].map(([key, edges]) => {
               const first = edges[0]
               const unit = unitById.get(first.from)
@@ -359,27 +383,29 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
               const sx = spouseCardX(unit, first.spouseIndex!)
               const anchorX = (unit.x + CARD_W + sx) / 2
               const anchorY = unit.y + CARD_H / 2
-              const busY = Math.min(...kids.map((k) => k.y)) - 20
+              // 各家庭错开高度，防止相邻家庭的横线连成一条；同时远离字辈分隔虚线。
+              const busY = Math.min(...kids.map((k) => k.y)) - 30 - (familyKeys.indexOf(key) % 3) * 8
               const centers = kids.map((k) => k.x + CARD_W / 2).sort((a, b) => a - b)
               // 横向分支必须同时覆盖夫妻锚点，否则单子女时线宽为 0，看起来像断线。
               const minX = Math.min(anchorX, centers[0])
               const maxX = Math.max(anchorX, centers[centers.length - 1])
+              const color = familyColor(key)
               return (
                 <g key={`marriage-children-${key}`}>
-                  <circle cx={anchorX} cy={anchorY} r="4.5" fill="#c9a227" stroke="#fffdf8" strokeWidth="1.5" />
+                  <circle cx={anchorX} cy={anchorY} r="4.5" fill={color} stroke="#fffdf8" strokeWidth="1.5" />
                   <path d={`M ${anchorX} ${anchorY + 4} L ${anchorX} ${busY}`}
-                    fill="none" stroke="#a68a5b" strokeWidth="1.5" />
-                  <line x1={minX} y1={busY} x2={maxX} y2={busY} stroke="#a68a5b" strokeWidth="1.5" />
+                    fill="none" stroke={color} strokeWidth="1.8" />
+                  <line x1={minX} y1={busY} x2={maxX} y2={busY} stroke={color} strokeWidth="1.8" />
                   {kids.map((kid) => {
                     const cx = kid.x + CARD_W / 2
                     return (
                       <path key={`descend-${kid.id}`} d={`M ${cx} ${busY} L ${cx} ${kid.y}`}
-                        fill="none" stroke="#a68a5b" strokeWidth="1.5" markerEnd="url(#arrow-parent)" />
+                        fill="none" stroke={color} strokeWidth="1.8" markerEnd="url(#arrow-parent)" />
                     )
                   })}
-                  {first.order && (
-                    <text x={anchorX + 8} y={anchorY + 22} fontSize="10" fill="#8a6a1f">
-                      第{first.order}任子女
+                  {minX < maxX && (
+                    <text x={(minX + maxX) / 2} y={busY - 6} textAnchor="middle" fontSize="10" fill={color}>
+                      {first.parentLabel || '子女'}{first.order ? ` · 第${first.order}任子女` : ' · 子女'}
                     </text>
                   )}
                 </g>
@@ -432,10 +458,10 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
                           }}
                           style={{ cursor: spouse.memberId ? 'pointer' : 'default' }}>
                           <rect width={SPOUSE_W} height={CARD_H} rx="7" fill="#fffaf0" stroke="#d9cbb3" strokeWidth="1.4" />
-                          <text x={SPOUSE_W / 2} y="30" textAnchor="middle" fontSize="15" fontWeight="700" fill="#2b2018">
+                          <text x={SPOUSE_W / 2} y="33" textAnchor="middle" fontSize="15" fontWeight="700" fill="#2b2018">
                             {spouse.name || '未命名配偶'}
                           </text>
-                          <text x={SPOUSE_W / 2} y="49" textAnchor="middle" fontSize="10.5" fill="#8b7b66">
+                          <text x={SPOUSE_W / 2} y="55" textAnchor="middle" fontSize="10.5" fill="#8b7b66">
                             第{spouse.order}任配偶
                           </text>
                         </g>
@@ -450,10 +476,15 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
                       fill="#fffdf8" stroke="#d9cbb3" strokeWidth="1.5" />
                     <rect x="0" y="0" width="4" height={CARD_H} rx="2"
                       fill={m.gender === 'female' ? '#b75656' : m.gender === 'other' ? '#7a5b9a' : '#28527a'} />
-                    <text x="16" y="30" fontSize="16" fontWeight="700" fill="#2b2018">{m.name}</text>
-                    <text x="16" y="49" fontSize="10.5" fill="#5c4a3a">
+                    <text x="16" y="29" fontSize="16" fontWeight="700" fill="#2b2018">{m.name}</text>
+                    <text x="16" y="48" fontSize="10.5" fill="#5c4a3a">
                       {genderShort(m)} · {generationLabel(m.generation)}
                     </text>
+                    {parentLabelByChild.get(m.id) && (
+                      <text x="16" y="68" fontSize="9.5" fill={colorByChild.get(m.id) || '#a68a5b'}>
+                        {parentLabelByChild.get(m.id)} 之子女
+                      </text>
+                    )}
                     {m.photo_url && (
                       <image href={m.photo_url} x={CARD_W - 44} y="10" width="32" height="32"
                         preserveAspectRatio="xMidYMid slice" rx="16" />
@@ -464,7 +495,7 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
             })}
           </g>
         </svg>
-        <div className="tree-hint">点击成员查看详情 · 子女从对应的「夫妻」连线分出 · 女性支系止于子女</div>
+        <div className="tree-hint">点击成员查看详情 · 子女卡片标注父母姓名，连线颜色与父母对应 · 女性支系止于子女</div>
       </div>
     </div>
   )
