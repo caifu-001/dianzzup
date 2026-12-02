@@ -38,12 +38,39 @@ interface Unit {
   width: number
 }
 
+interface ChildEdge {
+  from: string
+  to: string
+  /** 子女归属的婚姻；有值时从该夫妻连线中点分出 */
+  marriageId?: string
+  spouseIndex?: number
+  order?: number
+}
+
 interface Layout {
   units: Unit[]
   generations: number[]
-  childEdges: Array<{ from: string; to: string }>
+  childEdges: ChildEdge[]
   width: number
   height: number
+}
+
+/** 旧数据没有 marriage_id 时，按父母姓名/成员 ID 反查对应婚姻 */
+function findMarriageByParents(
+  marriages: Marriage[], byId: Map<string, Member>, fatherId: string | null, motherId: string | null,
+): Marriage | null {
+  if (!fatherId || !motherId) return null
+  const father = byId.get(fatherId)
+  const mother = byId.get(motherId)
+  return marriages.find((m) => m.person_id === fatherId
+    && (m.spouse_member_id === motherId || (mother && m.spouse_name === mother.name)))
+    || marriages.find((m) => m.person_id === motherId
+      && (m.spouse_member_id === fatherId || (father && m.spouse_name === father.name)))
+    || null
+}
+
+function spouseCardX(unit: Unit, index: number) {
+  return unit.x + CARD_W + COUPLE_GAP + index * (SPOUSE_W + COUPLE_GAP)
 }
 
 function buildLayout(members: Member[], marriages: Marriage[], generationNames?: string): Layout {
@@ -53,7 +80,8 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
   // 夫妻关系：优先展示「已有成员关联」，同一对夫妻只保留一次，避免互相指向时重复出现。
   const spouseMap = new Map<string, SpouseView[]>()
   const consumedSpouse = new Map<string, string>()
-  const seenPair = new Set<string>()
+  const seenPair = new Map<string, string>()
+  const marriageAlias = new Map<string, string>()
   const orderedMarriages = [...marriages].sort((a, b) => a.order_index - b.order_index)
   for (const mar of orderedMarriages) {
     if (!byId.has(mar.person_id)) continue
@@ -61,8 +89,12 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
     if (spouseId && !byId.has(spouseId)) spouseId = null
     if (spouseId) {
       const pairKey = [mar.person_id, spouseId].sort().join('::')
-      if (seenPair.has(pairKey)) continue
-      seenPair.add(pairKey)
+      const kept = seenPair.get(pairKey)
+      if (kept) {
+        marriageAlias.set(mar.id, kept)
+        continue
+      }
+      seenPair.set(pairKey, mar.id)
       consumedSpouse.set(spouseId, mar.person_id)
     }
     const arr = spouseMap.get(mar.person_id) || []
@@ -90,22 +122,54 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
       }
     })
   const unitById = new Map(units.map((u) => [u.id, u]))
+  // 每段已渲染的婚姻对应一条夫妻连线，子女从该连线中点分出。
+  const anchorByMarriage = new Map<string, { unitId: string; spouseIndex: number; order: number }>()
+  for (const unit of units) {
+    unit.spouses.forEach((spouse, index) => {
+      anchorByMarriage.set(spouse.key, { unitId: unit.id, spouseIndex: index, order: spouse.order })
+    })
+  }
+  function resolveMarriageAnchor(marriage: Marriage) {
+    const canonicalId = marriageAlias.get(marriage.id) || marriage.id
+    const direct = anchorByMarriage.get(canonicalId)
+    if (direct) return { ...direct, marriageId: canonicalId }
+    // 若婚姻持有人本身是别家的配偶卡片，则退回其所属家庭单位。
+    const ownerId = consumedSpouse.get(marriage.person_id)
+    if (ownerId) {
+      const unit = unitById.get(ownerId)
+      const index = unit?.spouses.findIndex((s) => s.memberId === marriage.person_id) ?? -1
+      if (unit && index >= 0) {
+        return { unitId: ownerId, spouseIndex: index, order: unit.spouses[index].order, marriageId: canonicalId }
+      }
+    }
+    return null
+  }
 
-  // 子嗣连线：父/母字段优先，其次按婚姻归属。父或母若已被作为配偶展示，则连到其配偶主体。
+  // 子嗣连线：优先使用婚姻归属，明确区分「父亲 + 第N任配偶」。
   const parentOf = new Map<string, string>()
-  const childEdges: Array<{ from: string; to: string }> = []
+  const childEdges: ChildEdge[] = []
   for (const child of members) {
     if (!unitById.has(child.id)) continue
-    let parentId: string | null = null
-    if (child.father_id && byId.has(child.father_id)) parentId = child.father_id
-    else if (child.mother_id && byId.has(child.mother_id)) parentId = child.mother_id
-    else if (child.marriage_id && marriageById.has(child.marriage_id)) {
-      parentId = marriageById.get(child.marriage_id)!.person_id
+    const fatherId = child.father_id && byId.has(child.father_id) ? child.father_id : null
+    const motherId = child.mother_id && byId.has(child.mother_id) ? child.mother_id : null
+
+    let marriage: Marriage | null = null
+    if (child.marriage_id && marriageById.has(child.marriage_id)) {
+      marriage = marriageById.get(child.marriage_id)!
     }
+    if (!marriage && fatherId && motherId) {
+      marriage = findMarriageByParents(marriages, byId, fatherId, motherId)
+    }
+    const anchor = marriage ? resolveMarriageAnchor(marriage) : null
+    let parentId = anchor?.unitId || marriage?.person_id || fatherId || motherId
     if (parentId && consumedSpouse.has(parentId)) parentId = consumedSpouse.get(parentId)!
     if (!parentId || parentId === child.id || !unitById.has(parentId)) continue
     parentOf.set(child.id, parentId)
-    childEdges.push({ from: parentId, to: child.id })
+    childEdges.push({
+      from: parentId,
+      to: child.id,
+      ...(anchor ? { marriageId: anchor.marriageId, spouseIndex: anchor.spouseIndex, order: anchor.order } : {}),
+    })
   }
 
   const childrenOf = new Map<string, string[]>()
@@ -189,6 +253,21 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
     [members, marriages, generationNames],
   )
   const unitById = useMemo(() => new Map(units.map((u) => [u.id, u])), [units])
+  const marriageGroups = useMemo(() => {
+    const groups = new Map<string, ChildEdge[]>()
+    for (const edge of childEdges) {
+      if (!edge.marriageId || edge.spouseIndex === undefined) continue
+      const key = `${edge.from}:${edge.marriageId}:${edge.spouseIndex}`
+      const arr = groups.get(key) || []
+      arr.push(edge)
+      groups.set(key, arr)
+    }
+    return groups
+  }, [childEdges])
+  const looseChildEdges = useMemo(
+    () => childEdges.filter((e) => !e.marriageId || e.spouseIndex === undefined),
+    [childEdges],
+  )
 
   useEffect(() => {
     setScale(1)
@@ -271,8 +350,43 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
               )
             })}
 
-            {/* 子嗣连线 */}
-            {childEdges.map((edge, i) => {
+            {/* 子嗣连线：从具体夫妻连线中点分出，可直接看出是哪一任配偶的子女 */}
+            {[...marriageGroups.entries()].map(([key, edges]) => {
+              const first = edges[0]
+              const unit = unitById.get(first.from)
+              const kids = edges.map((e) => unitById.get(e.to)).filter((u): u is Unit => Boolean(u))
+              if (!unit || kids.length === 0) return null
+              const sx = spouseCardX(unit, first.spouseIndex!)
+              const anchorX = (unit.x + CARD_W + sx) / 2
+              const anchorY = unit.y + CARD_H / 2
+              const busY = Math.min(...kids.map((k) => k.y)) - 20
+              const centers = kids.map((k) => k.x + CARD_W / 2).sort((a, b) => a - b)
+              const minX = centers[0]
+              const maxX = centers[centers.length - 1]
+              return (
+                <g key={`marriage-children-${key}`}>
+                  <circle cx={anchorX} cy={anchorY} r="4.5" fill="#c9a227" stroke="#fffdf8" strokeWidth="1.5" />
+                  <path d={`M ${anchorX} ${anchorY + 4} L ${anchorX} ${busY}`}
+                    fill="none" stroke="#a68a5b" strokeWidth="1.5" />
+                  <line x1={minX} y1={busY} x2={maxX} y2={busY} stroke="#a68a5b" strokeWidth="1.5" />
+                  {kids.map((kid) => {
+                    const cx = kid.x + CARD_W / 2
+                    return (
+                      <path key={`descend-${kid.id}`} d={`M ${cx} ${busY} L ${cx} ${kid.y}`}
+                        fill="none" stroke="#a68a5b" strokeWidth="1.5" markerEnd="url(#arrow-parent)" />
+                    )
+                  })}
+                  {first.order && (
+                    <text x={anchorX + 8} y={anchorY + 22} fontSize="10" fill="#8a6a1f">
+                      第{first.order}任子女
+                    </text>
+                  )}
+                </g>
+              )
+            })}
+
+            {/* 没有婚姻信息的旧数据，仍从成员本人向下连线 */}
+            {looseChildEdges.map((edge, i) => {
               const from = unitById.get(edge.from)
               const to = unitById.get(edge.to)
               if (!from || !to) return null
@@ -282,7 +396,7 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
               const cy = to.y
               const mid = (py + cy) / 2
               return (
-                <path key={`child-${i}`}
+                <path key={`child-loose-${i}`}
                   d={`M ${px} ${py} C ${px} ${mid}, ${cx} ${mid}, ${cx} ${cy}`}
                   fill="none" stroke="#a68a5b" strokeWidth="1.6" markerEnd="url(#arrow-parent)" />
               )
@@ -295,7 +409,7 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
               return (
                 <g key={unit.id}>
                   {unit.spouses.map((spouse, i) => {
-                    const sx = unit.x + CARD_W + COUPLE_GAP + i * (SPOUSE_W + COUPLE_GAP)
+                    const sx = spouseCardX(unit, i)
                     const fromX = i === 0
                       ? unit.x + CARD_W
                       : unit.x + CARD_W + i * (SPOUSE_W + COUPLE_GAP) - 8
@@ -349,7 +463,7 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
             })}
           </g>
         </svg>
-        <div className="tree-hint">点击成员查看详情 · 夫妻横向相连 · 子嗣向下箭头 · 女性支系止于子女</div>
+        <div className="tree-hint">点击成员查看详情 · 子女从对应的「夫妻」连线分出 · 女性支系止于子女</div>
       </div>
     </div>
   )
