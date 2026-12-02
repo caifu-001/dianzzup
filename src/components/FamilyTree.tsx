@@ -498,7 +498,7 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
                     </text>
                     {parentLabelByChild.get(m.id) && (
                       <text x="16" y="68" fontSize="9.5" fill={colorByChild.get(m.id) || '#a68a5b'}>
-                        {parentLabelByChild.get(m.id)} 之子女
+                        {parentLabelByChild.get(m.id)} {m.gender === 'male' ? '之子' : m.gender === 'female' ? '之女' : '之子女'}
                       </text>
                     )}
                     {m.photo_url && (
