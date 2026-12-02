@@ -377,7 +377,13 @@ export default function App() {
           </div>
         ) : view === 'tree' ? (
           <div className="card">
-            <FamilyTree members={members} marriages={marriages} onSelect={setSelected} selectedId={selected?.id} />
+            <FamilyTree
+              members={members}
+              marriages={marriages}
+              generationNames={clan.generation_names}
+              onSelect={setSelected}
+              selectedId={selected?.id}
+            />
           </div>
         ) : (
           <div className="card">

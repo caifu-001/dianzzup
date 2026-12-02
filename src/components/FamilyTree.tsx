@@ -1,117 +1,194 @@
-import { useMemo, useRef, useState, useEffect } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ZoomIn, ZoomOut, Maximize2 } from 'lucide-react'
 import type { Member, Marriage } from '../lib/types'
-import { generationLabel, formatDate, formatBirthplace } from '../lib/format'
+import { generationLabel, parseGenerationNames } from '../lib/format'
 
 interface Props {
   members: Member[]
   marriages: Marriage[]
+  /** 族谱字辈排序，如「政|贤|圣|顺」；用于左侧分层标签 */
+  generationNames?: string
   onSelect: (member: Member) => void
   selectedId?: string
 }
 
-const NODE_W = 156
-const NODE_H = 78
-const GAP_X = 28
-const GAP_Y = 96
-const PAD_X = 60
-const PAD_Y = 50
-const CHINESE_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
-const orderLabel = (n: number) => CHINESE_NUM[n - 1] || String(n)
+const CARD_W = 148
+const CARD_H = 66
+const SPOUSE_W = 116
+const COUPLE_GAP = 62
+const ROW_H = 112
+const TOP_PAD = 34
+const BOTTOM_PAD = 46
+const MIN_X = 174
+const H_GAP = 34
 
-interface TreeNode {
-  member: Member
-  x: number
-  y: number
-  children: TreeNode[]
-  spouses: Array<{ name: string; order: number }>
+interface SpouseView {
+  key: string
+  name: string
+  memberId: string | null
+  order: number
 }
 
-function buildTree(members: Member[], marriages: Marriage[]): { roots: TreeNode[]; width: number; height: number } {
+interface Unit {
+  id: string
+  member: Member
+  spouses: SpouseView[]
+  x: number
+  y: number
+  width: number
+}
+
+interface Layout {
+  units: Unit[]
+  generations: number[]
+  childEdges: Array<{ from: string; to: string }>
+  width: number
+  height: number
+}
+
+function buildLayout(members: Member[], marriages: Marriage[], generationNames?: string): Layout {
   const byId = new Map(members.map((m) => [m.id, m]))
   const marriageById = new Map(marriages.map((m) => [m.id, m]))
 
-  // 每位成员的多任配偶
-  const spousesOf = new Map<string, Array<{ name: string; order: number }>>()
-  for (const m of marriages) {
-    const arr = spousesOf.get(m.person_id) || []
-    arr.push({ name: m.spouse_name, order: m.order_index })
-    spousesOf.set(m.person_id, arr)
+  // 夫妻关系：优先展示「已有成员关联」，同一对夫妻只保留一次，避免互相指向时重复出现。
+  const spouseMap = new Map<string, SpouseView[]>()
+  const consumedSpouse = new Map<string, string>()
+  const seenPair = new Set<string>()
+  const orderedMarriages = [...marriages].sort((a, b) => a.order_index - b.order_index)
+  for (const mar of orderedMarriages) {
+    if (!byId.has(mar.person_id)) continue
+    let spouseId = mar.spouse_member_id
+    if (spouseId && !byId.has(spouseId)) spouseId = null
+    if (spouseId) {
+      const pairKey = [mar.person_id, spouseId].sort().join('::')
+      if (seenPair.has(pairKey)) continue
+      seenPair.add(pairKey)
+      consumedSpouse.set(spouseId, mar.person_id)
+    }
+    const arr = spouseMap.get(mar.person_id) || []
+    arr.push({
+      key: mar.id,
+      name: mar.spouse_name || (spouseId ? byId.get(spouseId)!.name : ''),
+      memberId: spouseId,
+      order: mar.order_index,
+    })
+    spouseMap.set(mar.person_id, arr)
   }
-  for (const arr of spousesOf.values()) arr.sort((a, b) => a.order - b.order)
 
-  // 子女归属：优先 marriage_id → 婚姻持有人；否则 father_id / mother_id
-  const childrenMap = new Map<string, Member[]>()
+  // 已经被作为配偶展示的成员不再单独占据一行，避免同一人画两次。
+  const units: Unit[] = members
+    .filter((m) => !consumedSpouse.has(m.id))
+    .map((m) => {
+      const spouses = spouseMap.get(m.id) || []
+      return {
+        id: m.id,
+        member: m,
+        spouses,
+        x: 0,
+        y: 0,
+        width: CARD_W + spouses.length * (COUPLE_GAP + SPOUSE_W),
+      }
+    })
+  const unitById = new Map(units.map((u) => [u.id, u]))
+
+  // 子嗣连线：父/母字段优先，其次按婚姻归属。父或母若已被作为配偶展示，则连到其配偶主体。
   const parentOf = new Map<string, string>()
-  for (const m of members) {
-    let parent: string | null = null
-    if (m.marriage_id && marriageById.has(m.marriage_id)) {
-      parent = marriageById.get(m.marriage_id)!.person_id
+  const childEdges: Array<{ from: string; to: string }> = []
+  for (const child of members) {
+    if (!unitById.has(child.id)) continue
+    let parentId: string | null = null
+    if (child.father_id && byId.has(child.father_id)) parentId = child.father_id
+    else if (child.mother_id && byId.has(child.mother_id)) parentId = child.mother_id
+    else if (child.marriage_id && marriageById.has(child.marriage_id)) {
+      parentId = marriageById.get(child.marriage_id)!.person_id
     }
-    if (!parent && m.father_id && byId.has(m.father_id)) parent = m.father_id
-    if (!parent && m.mother_id && byId.has(m.mother_id)) parent = m.mother_id
-    if (parent && parent !== m.id) {
-      parentOf.set(m.id, parent)
-      const arr = childrenMap.get(parent) || []
-      arr.push(m)
-      childrenMap.set(parent, arr)
-    }
+    if (parentId && consumedSpouse.has(parentId)) parentId = consumedSpouse.get(parentId)!
+    if (!parentId || parentId === child.id || !unitById.has(parentId)) continue
+    parentOf.set(child.id, parentId)
+    childEdges.push({ from: parentId, to: child.id })
   }
 
-  // 女性成员的子女不再继续展开其后代（族谱规则）
-  function childrenAllowed(member: Member): boolean {
-    return member.gender !== 'female'
+  const childrenOf = new Map<string, string[]>()
+  for (const [childId, parentId] of parentOf) {
+    const arr = childrenOf.get(parentId) || []
+    arr.push(childId)
+    childrenOf.set(parentId, arr)
   }
 
-  const roots = members.filter((m) => !parentOf.has(m.id))
+  // 按世代从左到右排序：父辈尽量居中于子嗣上方。
+  const visited = new Set<string>()
   let leaf = 0
-  const nodes: TreeNode[] = []
-
-  function place(member: Member, depth: number, expand: boolean): TreeNode {
-    const allKids = (childrenMap.get(member.id) || []).slice().sort((a, b) => a.display_order - b.display_order)
-    const kids = expand ? allKids : []
-    const childNodes = kids.map((k) => place(k, depth + 1, true))
-    let x: number
-    if (childNodes.length === 0) {
-      x = PAD_X + leaf * (NODE_W + GAP_X)
+  function visit(id: string) {
+    if (visited.has(id)) return
+    visited.add(id)
+    const kids = (childrenOf.get(id) || []).filter((k) => unitById.has(k))
+    if (kids.length === 0) {
+      unitById.get(id)!.x = MIN_X + leaf * (CARD_W + H_GAP)
+      leaf++
+      return
+    }
+    for (const kid of kids) visit(kid)
+    const positioned = kids.map((k) => unitById.get(k)).filter(Boolean) as Unit[]
+    if (positioned.length === 0) {
+      unitById.get(id)!.x = MIN_X + leaf * (CARD_W + H_GAP)
       leaf++
     } else {
-      x = (childNodes[0].x + childNodes[childNodes.length - 1].x) / 2
+      unitById.get(id)!.x = (positioned[0].x + positioned[positioned.length - 1].x) / 2
     }
-    const node: TreeNode = {
-      member, x, y: PAD_Y + depth * (NODE_H + GAP_Y),
-      children: childNodes, spouses: spousesOf.get(member.id) || [],
-    }
-    nodes.push(node)
-    return node
+  }
+  const roots = units.filter((u) => !parentOf.has(u.id))
+  for (const root of roots) visit(root.id)
+  for (const unit of units) if (!visited.has(unit.id)) visit(unit.id)
+
+  // 左侧分层：字辈中配置了但尚无成员的代也保留空行，效果与手绘族谱一致。
+  const generationSet = new Set<number>(members.map((m) => m.generation))
+  const names = parseGenerationNames(generationNames)
+  for (let i = 1; i <= names.length; i++) generationSet.add(i)
+  const generations = [...generationSet].sort((a, b) => a - b)
+  const rowOfGen = new Map(generations.map((g, i) => [g, i]))
+
+  for (const unit of units) {
+    const row = rowOfGen.get(unit.member.generation) ?? 0
+    unit.y = TOP_PAD + row * ROW_H
   }
 
-  const rootNodes = roots.map((r) => place(r, 0, childrenAllowed(r)))
-  const width = Math.max(800, PAD_X * 2 + leaf * (NODE_W + GAP_X) - GAP_X)
-  const maxDepth = nodes.reduce((mx, n) => Math.max(mx, n.y), 0)
-  const height = Math.max(420, maxDepth + NODE_H + PAD_Y)
-  return { roots: rootNodes, width, height }
+  // 同一行内按家庭单位宽度纠正重叠。
+  for (const g of generations) {
+    const rowUnits = units.filter((u) => u.member.generation === g).sort((a, b) => a.x - b.x)
+    let cursor = MIN_X
+    for (const unit of rowUnits) {
+      if (unit.x < cursor) unit.x = cursor
+      cursor = unit.x + unit.width + H_GAP
+    }
+  }
+
+  const maxRight = units.reduce((mx, u) => Math.max(mx, u.x + u.width), MIN_X + 600)
+  const width = maxRight + 60
+  const height = TOP_PAD + generations.length * ROW_H + BOTTOM_PAD
+  return { units, generations, childEdges, width, height }
 }
 
-function initials(name: string) {
-  return name.replace(/\s/g, '').slice(-2)
+function genderShort(m: Member) {
+  return m.gender === 'male' ? '男' : m.gender === 'female' ? '女' : '其他'
 }
 
-function yearText(m: Member) {
-  const bd = formatDate(m.birth_date, 'birth')
-  const dd = formatDate(m.death_date, 'death')
-  const b = bd && bd !== '不详' ? bd : ''
-  const d = dd && dd !== '在世' && dd !== '不详' ? dd : ''
-  return b ? `${b}${d ? ` – ${d}` : ''}` : ''
+function laneLabel(g: number, generationNames?: string) {
+  const name = parseGenerationNames(generationNames)[g - 1]
+  if (name) return name.endsWith('字辈') ? name : `${name}字辈`
+  return `第${g}代 · ${generationLabel(g)}`
 }
 
-export default function FamilyTree({ members, marriages, onSelect, selectedId }: Props) {
+export default function FamilyTree({ members, marriages, generationNames, onSelect, selectedId }: Props) {
   const svgRef = useRef<SVGSVGElement>(null)
   const [scale, setScale] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const dragging = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
 
-  const { roots, width, height } = useMemo(() => buildTree(members, marriages), [members, marriages])
+  const { units, generations, childEdges, width, height } = useMemo(
+    () => buildLayout(members, marriages, generationNames),
+    [members, marriages, generationNames],
+  )
+  const unitById = useMemo(() => new Map(units.map((u) => [u.id, u])), [units])
 
   useEffect(() => {
     setScale(1)
@@ -143,60 +220,6 @@ export default function FamilyTree({ members, marriages, onSelect, selectedId }:
   }
   function onPointerUp() { dragging.current = null }
 
-  function renderNode(node: TreeNode, key: string) {
-    const { member, x, y, spouses } = node
-    const selected = selectedId === member.id
-    return (
-      <g key={key}>
-        {node.children.map((c, i) => {
-          const px = x + NODE_W / 2
-          const cx = c.x + NODE_W / 2
-          const py = y + NODE_H
-          const cy = c.y
-          const mid = (py + cy) / 2
-          return (
-            <path key={`e-${key}-${i}`}
-              d={`M ${px} ${py} C ${px} ${mid}, ${cx} ${mid}, ${cx} ${cy}`}
-              fill="none" stroke="#c9b99c" strokeWidth="1.8" />
-          )
-        })}
-        <g className={`tree-node ${selected ? 'node-selected' : ''}`}
-          transform={`translate(${x}, ${y})`}
-          onClick={(e) => { e.stopPropagation(); onSelect(member) }}>
-          <rect className="node-card" width={NODE_W} height={NODE_H} rx="8"
-            fill="#fffdf8" stroke="#d9cbb3" strokeWidth="1.5" />
-          <rect x="0" y="0" width="4" height={NODE_H} rx="2"
-            fill={member.gender === 'female' ? '#b75656' : member.gender === 'other' ? '#7a5b9a' : '#28527a'} />
-          {member.photo_url ? (
-            <image href={member.photo_url} x="12" y="14" width="42" height="42" preserveAspectRatio="xMidYMid slice" clipPath="url(#avatarClip)" />
-          ) : (
-            <circle cx="33" cy="35" r="21" fill="#f0e6d2" stroke="#e5d6b7" />
-          )}
-          <text x="33" y="40" textAnchor="middle" fontSize="15" fontWeight="700" fill="#8b1e1e">{initials(member.name)}</text>
-          <text x="64" y="30" fontSize="15" fontWeight="700" fill="#2b2018">{member.name}</text>
-          <text x="64" y="48" fontSize="10.5" fill="#5c4a3a">
-            {member.gender === 'male' ? '男' : member.gender === 'female' ? '女' : '其他'} · {generationLabel(member.generation)}
-          </text>
-          <text x="12" y="69" fontSize="10" fill="#8b7b66">{yearText(member) || formatBirthplace(member.birthplace) || ''}</text>
-          {spouses.length > 0 && (
-            <g transform={`translate(${NODE_W + 12}, 6)`}>
-              {spouses.slice(0, 3).map((s, i) => (
-                <g key={i} transform={`translate(0, ${i * 20})`}>
-                  <rect width="118" height="18" rx="4" fill="#faf5e9" stroke="#e2d4b8" strokeWidth="1" />
-                  <text x="6" y="12.5" fontSize="9.5" fill="#5c4a3a">第{orderLabel(s.order)}任 · {s.name}</text>
-                </g>
-              ))}
-              {spouses.length > 3 && (
-                <text x="6" y={3 * 20 + 12} fontSize="9" fill="#8b7b66">另 {spouses.length - 3} 任…</text>
-              )}
-            </g>
-          )}
-        </g>
-        {node.children.map((c, i) => renderNode(c, `${key}-${i}`))}
-      </g>
-    )
-  }
-
   if (!members.length) {
     return (
       <div className="tree-canvas">
@@ -212,7 +235,7 @@ export default function FamilyTree({ members, marriages, onSelect, selectedId }:
     <div>
       <div className="tree-toolbar">
         <span style={{ fontSize: 12, color: 'var(--ink-soft)', marginRight: 'auto' }}>
-          共 {members.length} 位成员 · {marriages.length} 段婚姻 · 滚轮缩放 / 拖动平移
+          共 {members.length} 位成员 · 按字辈分层显示 · 滚轮缩放 / 拖动平移
         </span>
         <button className="btn btn-sm" onClick={() => setScale((s) => Math.min(2.5, s * 1.15))} title="放大"><ZoomIn size={14} /></button>
         <button className="btn btn-sm" onClick={() => setScale((s) => Math.max(0.35, s / 1.15))} title="缩小"><ZoomOut size={14} /></button>
@@ -226,13 +249,107 @@ export default function FamilyTree({ members, marriages, onSelect, selectedId }:
         onPointerCancel={onPointerUp}>
         <svg ref={svgRef} width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMin meet">
           <defs>
-            <clipPath id="avatarClip"><circle cx="33" cy="35" r="21" /></clipPath>
+            <marker id="arrow-parent" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+              <path d="M 0 0 L 8 4 L 0 8 z" fill="#a68a5b" />
+            </marker>
+            <marker id="arrow-spouse" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+              <path d="M 0 0 L 8 4 L 0 8 z" fill="#8b1e1e" />
+            </marker>
           </defs>
           <g transform={`translate(${offset.x}, ${offset.y}) scale(${scale})`} style={{ transformOrigin: '0 0' }}>
-            {roots.map((r, i) => renderNode(r, `r-${i}`))}
+            {/* 字辈分层线与标签 */}
+            {generations.map((g, i) => {
+              const y = TOP_PAD + i * ROW_H
+              return (
+                <g key={`lane-${g}`}>
+                  <text x="24" y={y + CARD_H / 2 + 6} fontSize="17" fontWeight="700" fill="#8b1e1e">
+                    {laneLabel(g, generationNames)}
+                  </text>
+                  <line x1="24" y1={y + ROW_H - 12} x2={width - 24} y2={y + ROW_H - 12}
+                    stroke="#c9b99c" strokeWidth="1" strokeDasharray="6 6" />
+                </g>
+              )
+            })}
+
+            {/* 子嗣连线 */}
+            {childEdges.map((edge, i) => {
+              const from = unitById.get(edge.from)
+              const to = unitById.get(edge.to)
+              if (!from || !to) return null
+              const px = from.x + CARD_W / 2
+              const py = from.y + CARD_H
+              const cx = to.x + CARD_W / 2
+              const cy = to.y
+              const mid = (py + cy) / 2
+              return (
+                <path key={`child-${i}`}
+                  d={`M ${px} ${py} C ${px} ${mid}, ${cx} ${mid}, ${cx} ${cy}`}
+                  fill="none" stroke="#a68a5b" strokeWidth="1.6" markerEnd="url(#arrow-parent)" />
+              )
+            })}
+
+            {/* 家庭成员、夫妻关系 */}
+            {units.map((unit) => {
+              const m = unit.member
+              const selected = selectedId === m.id
+              return (
+                <g key={unit.id}>
+                  {unit.spouses.map((spouse, i) => {
+                    const sx = unit.x + CARD_W + COUPLE_GAP + i * (SPOUSE_W + COUPLE_GAP)
+                    const fromX = i === 0
+                      ? unit.x + CARD_W
+                      : unit.x + CARD_W + i * (SPOUSE_W + COUPLE_GAP) - 8
+                    const toX = sx - 4
+                    const cy = unit.y + CARD_H / 2
+                    return (
+                      <g key={spouse.key}>
+                        <line x1={fromX} y1={cy} x2={toX} y2={cy}
+                          stroke="#8b1e1e" strokeWidth="1.6" markerEnd="url(#arrow-spouse)" />
+                        <text x={(fromX + toX) / 2} y={cy - 8} textAnchor="middle" fontSize="12" fontWeight="700" fill="#8b1e1e">
+                          夫妻
+                        </text>
+                        <g className={`tree-node ${spouse.memberId && spouse.memberId === selectedId ? 'node-selected' : ''}`}
+                          transform={`translate(${sx}, ${unit.y})`}
+                          onClick={(e) => {
+                            if (!spouse.memberId) return
+                            const target = members.find((x) => x.id === spouse.memberId)
+                            if (target) { e.stopPropagation(); onSelect(target) }
+                          }}
+                          style={{ cursor: spouse.memberId ? 'pointer' : 'default' }}>
+                          <rect width={SPOUSE_W} height={CARD_H} rx="7" fill="#fffaf0" stroke="#d9cbb3" strokeWidth="1.4" />
+                          <text x={SPOUSE_W / 2} y="30" textAnchor="middle" fontSize="15" fontWeight="700" fill="#2b2018">
+                            {spouse.name || '未命名配偶'}
+                          </text>
+                          <text x={SPOUSE_W / 2} y="49" textAnchor="middle" fontSize="10.5" fill="#8b7b66">
+                            第{spouse.order}任配偶
+                          </text>
+                        </g>
+                      </g>
+                    )
+                  })}
+
+                  <g className={`tree-node ${selected ? 'node-selected' : ''}`}
+                    transform={`translate(${unit.x}, ${unit.y})`}
+                    onClick={(e) => { e.stopPropagation(); onSelect(m) }}>
+                    <rect className="node-card" width={CARD_W} height={CARD_H} rx="8"
+                      fill="#fffdf8" stroke="#d9cbb3" strokeWidth="1.5" />
+                    <rect x="0" y="0" width="4" height={CARD_H} rx="2"
+                      fill={m.gender === 'female' ? '#b75656' : m.gender === 'other' ? '#7a5b9a' : '#28527a'} />
+                    <text x="16" y="30" fontSize="16" fontWeight="700" fill="#2b2018">{m.name}</text>
+                    <text x="16" y="49" fontSize="10.5" fill="#5c4a3a">
+                      {genderShort(m)} · {generationLabel(m.generation)}
+                    </text>
+                    {m.photo_url && (
+                      <image href={m.photo_url} x={CARD_W - 44} y="10" width="32" height="32"
+                        preserveAspectRatio="xMidYMid slice" rx="16" />
+                    )}
+                  </g>
+                </g>
+              )
+            })}
           </g>
         </svg>
-        <div className="tree-hint">点击成员查看详情 · 拖拽移动画布 · 滚轮缩放 · 女性支系止于子女</div>
+        <div className="tree-hint">点击成员查看详情 · 夫妻横向相连 · 子嗣向下箭头 · 女性支系止于子女</div>
       </div>
     </div>
   )
