@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from './context/AuthContext'
 import {
-  listClans, createClan, deleteClan, listMembers, deleteMember,
+  listClans, createClan, deleteClan, listMembers, createMember, deleteMember,
   listMarriages, saveMemberWithFamily, getCanEdit, getCanManage,
   signIn, signUp, signOut, exportFamily, importFamily,
   buildLineageMarker, matchLineage, mergeIntoExisting, updateMember, updateClan,
@@ -207,6 +207,18 @@ export default function App() {
     }
     await loadClanData()
     return saved
+  }
+
+  // 成员表单中快速新建父母：写入当前族谱并刷新选项，随后由表单自动选中。
+  async function handleQuickCreateMember(name: string, gender: Member['gender'], generation: number) {
+    const created = await createMember(clanId, {
+      name, gender, id_card: '', generation,
+      father_id: null, mother_id: null, marriage_id: null,
+      birth_date: null, death_date: null, birthplace: '', occupation: '', bio: '',
+      photo_url: '', is_deceased: false, display_order: members.length + 1,
+    })
+    await loadClanData()
+    return created
   }
 
   async function handleSaveMember(input: MemberInput, drafts: MarriageDraft[], linkedChildIds: string[]) {
@@ -450,6 +462,7 @@ export default function App() {
         <MemberForm members={members} marriages={marriages} initial={editing} defaultGeneration={defaultGen}
           focusMemberId={boundMemberId}
           generationNames={clan.generation_names}
+          onQuickCreateMember={handleQuickCreateMember}
           onSave={handleSaveMember} onClose={() => { setFormOpen(false); setEditing(null); setDefaultGen(undefined) }} />
       )}
 

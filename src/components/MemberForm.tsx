@@ -18,6 +18,8 @@ interface Props {
   focusMemberId?: string | null
   /** 族谱字辈排序，如「政|贤|圣|顺」；用于辈分下拉与子女代次提示 */
   generationNames?: string
+  /** 快速新建上一代成员（父母不在列表中时使用） */
+  onQuickCreateMember: (name: string, gender: Gender, generation: number) => Promise<Member>
   onSave: (input: MemberInput, drafts: MarriageDraft[], linkedChildIds: string[]) => Promise<void>
   onClose: () => void
 }
@@ -46,7 +48,7 @@ function marriageToDraft(m: Marriage, children: Member[]): MarriageDraft {
   }
 }
 
-export default function MemberForm({ members, marriages, initial, defaultGeneration, focusMemberId, generationNames, onSave, onClose }: Props) {
+export default function MemberForm({ members, marriages, initial, defaultGeneration, focusMemberId, generationNames, onQuickCreateMember, onSave, onClose }: Props) {
   const [form, setForm] = useState<MemberInput>(() => initial
     ? {
         name: initial.name, gender: initial.gender, id_card: initial.id_card || '',
@@ -71,6 +73,9 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
     if (!initial) return []
     return members.filter((m) => m.father_id === initial.id || m.mother_id === initial.id).map((m) => m.id)
   })
+  // 父母不在当前族谱成员列表时，可直接填写姓名自动新建上一代成员
+  const [newFatherName, setNewFatherName] = useState('')
+  const [newMotherName, setNewMotherName] = useState('')
 
   // 仅在切换编辑对象时重置表单；不依赖 members/marriages 数组引用，
   // 否则后台静默刷新会覆盖用户正在填写的内容。
@@ -120,8 +125,21 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
     setSaving(true)
     setError('')
     try {
+      const parentGeneration = Math.max(1, form.generation - 1)
+      let fatherId = form.father_id
+      let motherId = form.mother_id
+      if (!fatherId && newFatherName.trim()) {
+        const created = await onQuickCreateMember(newFatherName.trim(), 'male', parentGeneration)
+        fatherId = created.id
+      }
+      if (!motherId && newMotherName.trim()) {
+        const created = await onQuickCreateMember(newMotherName.trim(), 'female', parentGeneration)
+        motherId = created.id
+      }
       await onSave({
         ...form,
+        father_id: fatherId,
+        mother_id: motherId,
         name: form.name.trim(),
         id_card: form.id_card.trim(),
         birth_date: form.birth_date || null,
@@ -191,6 +209,13 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
                   return <option key={m.id} value={m.id}>{m.name}（第{m.generation}代{name ? ` · ${name}` : ''}）</option>
                 })}
               </select>
+              {fatherOptions.length === 0 && (
+                <div style={{ fontSize: 11, color: '#9c8c76', marginTop: 4 }}>当前族谱暂无可选择的男性成员</div>
+              )}
+              <input className="input" style={{ marginTop: 6, fontSize: 12 }} value={newFatherName}
+                onChange={(e) => setNewFatherName(e.target.value)}
+                placeholder={fatherOptions.length ? '不在列表？填姓名自动新建父亲' : '填写父亲姓名，自动新建为上一代成员'}
+                disabled={Boolean(form.father_id)} />
             </div>
             <div className="field">
               <label className="label">母亲</label>
@@ -201,6 +226,15 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
                   return <option key={m.id} value={m.id}>{m.name}（第{m.generation}代{name ? ` · ${name}` : ''}）</option>
                 })}
               </select>
+              {motherOptions.length === 0 && (
+                <div style={{ fontSize: 11, color: '#9c8c76', marginTop: 4 }}>
+                  当前族谱暂无其他女性成员；可在下方填写母亲姓名自动新建
+                </div>
+              )}
+              <input className="input" style={{ marginTop: 6, fontSize: 12 }} value={newMotherName}
+                onChange={(e) => setNewMotherName(e.target.value)}
+                placeholder={motherOptions.length ? '不在列表？填姓名自动新建母亲' : '填写母亲姓名，自动新建为上一代成员'}
+                disabled={Boolean(form.mother_id)} />
             </div>
           </div>
           <div className="field">
