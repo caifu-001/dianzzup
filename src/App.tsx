@@ -5,12 +5,12 @@ import {
 } from 'lucide-react'
 import { useAuth } from './context/AuthContext'
 import {
-  listClans, createClan, deleteClan, listMembers, createMember, updateMember,
-  deleteMember, listRelationships, createRelationship, deleteRelationship,
-  getCanEdit, getCanManage, signIn, signUp, signOut, exportFamily, importFamily,
+  listClans, createClan, deleteClan, listMembers, deleteMember,
+  listMarriages, saveMemberWithFamily, getCanEdit, getCanManage,
+  signIn, signUp, signOut, exportFamily, importFamily,
   type MemberInput,
 } from './lib/db'
-import type { Clan, Member, Relationship } from './lib/types'
+import type { Clan, Member, Marriage, MarriageDraft } from './lib/types'
 import FamilyTree from './components/FamilyTree'
 import MemberForm from './components/MemberForm'
 import MemberDetail from './components/MemberDetail'
@@ -88,7 +88,7 @@ export default function App() {
   const [clans, setClans] = useState<Clan[]>([])
   const [clanId, setClanId] = useState<string>('')
   const [members, setMembers] = useState<Member[]>([])
-  const [relationships, setRelationships] = useState<Relationship[]>([])
+  const [marriages, setMarriages] = useState<Marriage[]>([])
   const [canEdit, setCanEdit] = useState(false)
   const [canManage, setCanManage] = useState(false)
   const [view, setView] = useState<'tree' | 'list'>('tree')
@@ -102,7 +102,6 @@ export default function App() {
   const [defaultGen, setDefaultGen] = useState<number | undefined>()
   const [clanModal, setClanModal] = useState(false)
   const [permOpen, setPermOpen] = useState(false)
-  const [spouseFor, setSpouseFor] = useState<Member | null>(null)
   const [authOpen, setAuthOpen] = useState(false)
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null)
 
@@ -142,10 +141,10 @@ export default function App() {
     if (!clanId) return
     setLoading(true)
     try {
-      const [m, r, e, mg] = await Promise.all([
-        listMembers(clanId), listRelationships(clanId), getCanEdit(clanId), getCanManage(clanId),
+      const [m, mm, e, mg] = await Promise.all([
+        listMembers(clanId), listMarriages(clanId), getCanEdit(clanId), getCanManage(clanId),
       ])
-      setMembers(m); setRelationships(r); setCanEdit(e); setCanManage(mg)
+      setMembers(m); setMarriages(mm); setCanEdit(e); setCanManage(mg)
       setDbError('')
     } catch (err) { setDbError((err as Error).message) }
     finally { setLoading(false) }
@@ -157,48 +156,30 @@ export default function App() {
 
   const filteredMembers = useMemo(() => members.filter((m) => {
     const q = query.trim().toLowerCase()
-    const matchQ = !q || m.name.toLowerCase().includes(q) || m.occupation.toLowerCase().includes(q) || m.birthplace.toLowerCase().includes(q)
+    const matchQ = !q || m.name.toLowerCase().includes(q) || m.occupation.toLowerCase().includes(q)
+      || m.birthplace.toLowerCase().includes(q) || (m.id_card || '').includes(q)
     const matchG = !genFilter || m.generation === Number(genFilter)
     return matchQ && matchG
   }), [members, query, genFilter])
 
   const generations = useMemo(() => [...new Set(members.map((m) => m.generation))].sort((a, b) => a - b), [members])
 
-  async function handleSaveMember(input: MemberInput) {
-    if (editing) {
-      await updateMember(editing.id, input)
-    } else {
+  async function handleSaveMember(input: MemberInput, drafts: MarriageDraft[]) {
+    if (!editing) {
       const maxGen = members.reduce((mx, m) => Math.max(mx, m.generation), 0)
-      await createMember(clanId, { ...input, generation: input.generation || maxGen + 1 })
+      input.generation = input.generation || maxGen + 1
     }
+    await saveMemberWithFamily(clanId, input, editing?.id ?? null, drafts)
     showToast(editing ? '成员资料已更新' : '成员已添加')
     await loadClanData()
   }
 
   async function handleDeleteMember(m: Member) {
-    if (!window.confirm(`确定删除成员「${m.name}」吗？此操作不可撤销。`)) return
+    if (!window.confirm(`确定删除成员「${m.name}」吗？其名下婚姻记录也会一并删除，此操作不可撤销。`)) return
     try {
       await deleteMember(m.id)
       setSelected(null)
       showToast('成员已删除')
-      await loadClanData()
-    } catch (e) { showToast((e as Error).message, true) }
-  }
-
-  async function handleAddSpouse(spouseId: string) {
-    if (!spouseFor || !spouseId) return
-    try {
-      await createRelationship(clanId, spouseFor.id, spouseId, 'spouse', null, '')
-      setSpouseFor(null)
-      showToast('配偶关系已添加')
-      await loadClanData()
-    } catch (e) { showToast((e as Error).message, true) }
-  }
-
-  async function handleRemoveSpouse(id: string) {
-    try {
-      await deleteRelationship(id)
-      showToast('配偶关系已解除')
       await loadClanData()
     } catch (e) { showToast((e as Error).message, true) }
   }
@@ -262,11 +243,7 @@ export default function App() {
           {clan && canEdit && (
             <>
               <button className="btn" onClick={() => { setEditing(null); setDefaultGen(undefined); setFormOpen(true) }}><Plus size={15} /> 添加成员</button>
-              <button className="btn" onClick={() => {
-                const blob = new Blob([JSON.stringify({ note: '使用「导入族谱」功能选择此文件' })], { type: 'application/json' })
-                void blob
-                document.getElementById('import-file')?.click()
-              }}><Upload size={15} /> 导入</button>
+              <button className="btn" onClick={() => document.getElementById('import-file')?.click()}><Upload size={15} /> 导入</button>
               <input id="import-file" type="file" accept="application/json" style={{ display: 'none' }} onChange={async (e) => {
                 const f = e.target.files?.[0]
                 if (!f) return
@@ -279,7 +256,7 @@ export default function App() {
               }} />
             </>
           )}
-          {clan && <button className="btn" onClick={() => exportFamily(clan, members, relationships)}><Download size={15} /> 导出</button>}
+          {clan && <button className="btn" onClick={() => exportFamily(clan, members, marriages)}><Download size={15} /> 导出</button>}
           {clan && canManage && <button className="btn" onClick={() => setPermOpen(true)}><Settings2 size={15} /> 权限</button>}
           {clan && canManage && <button className="btn btn-danger" onClick={handleDeleteClan}><Trash2 size={15} /> 删除族谱</button>}
         </div>
@@ -295,7 +272,7 @@ export default function App() {
             <div className="stat-row">
               <div className="stat"><b>{members.length}</b><span>位成员</span></div>
               <div className="stat"><b>{generations.length}</b><span>代传承</span></div>
-              <div className="stat"><b>{relationships.filter((r) => r.type === 'spouse').length}</b><span>段婚姻</span></div>
+              <div className="stat"><b>{marriages.length}</b><span>段婚姻</span></div>
               <div className="stat"><b>{members.filter((m) => m.gender === 'male').length}</b><span>男 / </span><b style={{ color: '#b75656' }}>{members.filter((m) => m.gender === 'female').length}</b><span>女</span></div>
             </div>
           </div>
@@ -312,14 +289,14 @@ export default function App() {
           </div>
         ) : view === 'tree' ? (
           <div className="card">
-            <FamilyTree members={members} relationships={relationships} onSelect={setSelected} selectedId={selected?.id} />
+            <FamilyTree members={members} marriages={marriages} onSelect={setSelected} selectedId={selected?.id} />
           </div>
         ) : (
           <div className="card">
             <div className="list-tools">
               <div className="search-box">
                 <Search size={16} />
-                <input className="input" placeholder="搜索姓名、职业、籍贯…" value={query} onChange={(e) => setQuery(e.target.value)} />
+                <input className="input" placeholder="搜索姓名、职业、籍贯、身份证号…" value={query} onChange={(e) => setQuery(e.target.value)} />
               </div>
               <select className="select" style={{ width: 130 }} value={genFilter} onChange={(e) => setGenFilter(e.target.value)}>
                 <option value="">全部辈分</option>
@@ -367,38 +344,17 @@ export default function App() {
 
       {selected && clan && (
         <MemberDetail
-          member={selected} members={members} relationships={relationships} canEdit={canEdit}
+          member={selected} members={members} marriages={marriages} canEdit={canEdit}
           onClose={() => setSelected(null)}
           onEdit={() => { setEditing(selected); setFormOpen(true) }}
           onDelete={() => handleDeleteMember(selected)}
           onViewMember={(m) => setSelected(m)}
-          onAddSpouse={() => setSpouseFor(selected)}
-          onRemoveSpouse={handleRemoveSpouse}
         />
       )}
 
       {formOpen && clan && (
-        <MemberForm members={members} initial={editing} defaultGeneration={defaultGen}
+        <MemberForm members={members} marriages={marriages} initial={editing} defaultGeneration={defaultGen}
           onSave={handleSaveMember} onClose={() => { setFormOpen(false); setEditing(null); setDefaultGen(undefined) }} />
-      )}
-
-      {spouseFor && (
-        <div className="modal-mask" onMouseDown={(e) => { if (e.target === e.currentTarget) setSpouseFor(null) }}>
-          <div className="modal" style={{ maxWidth: 420 }}>
-            <div className="modal-head">
-              <h2>为 {spouseFor.name} 添加配偶</h2>
-              <button className="btn btn-ghost btn-sm" onClick={() => setSpouseFor(null)}><X size={18} /></button>
-            </div>
-            {members.filter((m) => m.id !== spouseFor.id).length === 0
-              ? <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>暂无其他成员可选</div>
-              : members.filter((m) => m.id !== spouseFor.id).map((m) => (
-                <button key={m.id} className="btn" style={{ display: 'flex', width: '100%', marginBottom: 6, justifyContent: 'space-between' }}
-                  onClick={() => handleAddSpouse(m.id)}>
-                  <span>{m.name}</span><span style={{ fontSize: 11, color: '#9c8c76' }}>第{m.generation}代 · {m.gender === 'male' ? '男' : '女'}</span>
-                </button>
-              ))}
-          </div>
-        </div>
       )}
 
       {clanModal && (

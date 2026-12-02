@@ -2,6 +2,11 @@
 -- 电子族谱 · Supabase 数据库初始化脚本
 -- 用法：Supabase Dashboard → SQL Editor → New query → 粘贴全文 → Run
 -- 可重复执行（幂等）
+--
+-- 族谱规则：
+--   1) 性别必填；身份证号选填
+--   2) 一位成员可有多任配偶（第一任、第二任…），每任配偶分别记录各自子女
+--   3) 女性成员只记录到「自己的配偶 + 子女」为止，子女后代不再录入本族谱
 -- ============================================================
 
 create extension if not exists pgcrypto;
@@ -27,14 +32,17 @@ create table if not exists public.clans (
   updated_at timestamptz not null default now()
 );
 
+-- 成员表：id_card 选填；marriage_id 指向「该成员出生于哪一段婚姻」
 create table if not exists public.members (
   id uuid primary key default gen_random_uuid(),
   clan_id uuid not null references public.clans(id) on delete cascade,
   name text not null,
-  gender text not null default 'male' check (gender in ('male', 'female', 'other')),
+  gender text not null check (gender in ('male', 'female', 'other')),
+  id_card text not null default '',
   generation int not null default 1,
   father_id uuid references public.members(id) on delete set null,
   mother_id uuid references public.members(id) on delete set null,
+  marriage_id uuid, -- 在 marriages 表建成后追加外键
   birth_date date,
   death_date date,
   birthplace text not null default '',
@@ -46,10 +54,52 @@ create table if not exists public.members (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+-- 兼容旧库：若列不存在则补充
+alter table public.members add column if not exists id_card text not null default '';
+alter table public.members add column if not exists marriage_id uuid;
+
 create index if not exists idx_members_clan on public.members(clan_id);
 create index if not exists idx_members_father on public.members(father_id);
 create index if not exists idx_members_mother on public.members(mother_id);
+create index if not exists idx_members_marriage on public.members(marriage_id);
 
+-- 婚姻表：第 N 任配偶 + 该婚姻的子女通过 members.marriage_id 归属
+create table if not exists public.marriages (
+  id uuid primary key default gen_random_uuid(),
+  clan_id uuid not null references public.clans(id) on delete cascade,
+  person_id uuid not null references public.members(id) on delete cascade,
+  order_index int not null default 1,
+  spouse_name text not null default '',
+  spouse_gender text not null default 'female' check (spouse_gender in ('male', 'female', 'other')),
+  spouse_id_card text not null default '',
+  spouse_birth_date date,
+  spouse_death_date date,
+  spouse_birthplace text not null default '',
+  spouse_occupation text not null default '',
+  spouse_bio text not null default '',
+  spouse_photo_url text not null default '',
+  start_date date,
+  end_date date,
+  note text not null default '',
+  created_at timestamptz not null default now(),
+  constraint uq_marriage_order unique (person_id, order_index)
+);
+create index if not exists idx_marriages_clan on public.marriages(clan_id);
+create index if not exists idx_marriages_person on public.marriages(person_id);
+
+-- 追加外键（幂等）
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'fk_members_marriage'
+  ) then
+    alter table public.members
+      add constraint fk_members_marriage
+      foreign key (marriage_id) references public.marriages(id) on delete set null;
+  end if;
+end $$;
+
+-- 旧关系表保留（兼容历史导出数据），新逻辑不再使用
 create table if not exists public.relationships (
   id uuid primary key default gen_random_uuid(),
   clan_id uuid not null references public.clans(id) on delete cascade,
@@ -61,7 +111,6 @@ create table if not exists public.relationships (
   created_at timestamptz not null default now(),
   constraint uq_relation unique (clan_id, person_a, person_b, type)
 );
-create index if not exists idx_relations_clan on public.relationships(clan_id);
 
 create table if not exists public.clan_permissions (
   id uuid primary key default gen_random_uuid(),
@@ -72,7 +121,7 @@ create table if not exists public.clan_permissions (
   constraint uq_clan_user unique (clan_id, user_id)
 );
 
--- ---------- 2. 权限辅助函数（security definer 避免 RLS 递归） ----------
+-- ---------- 2. 权限辅助函数 ----------
 
 create or replace function public.is_superadmin()
 returns boolean language sql security definer set search_path = public stable as $$
@@ -89,14 +138,12 @@ $$;
 
 create or replace function public.can_edit_clan(p_clan_id uuid)
 returns boolean language sql security definer set search_path = public stable as $$
-  select public.is_superadmin()
-      or public.has_clan_role(p_clan_id, array['owner', 'editor']);
+  select public.is_superadmin() or public.has_clan_role(p_clan_id, array['owner', 'editor']);
 $$;
 
 create or replace function public.can_manage_clan(p_clan_id uuid)
 returns boolean language sql security definer set search_path = public stable as $$
-  select public.is_superadmin()
-      or public.has_clan_role(p_clan_id, array['owner']);
+  select public.is_superadmin() or public.has_clan_role(p_clan_id, array['owner']);
 $$;
 
 -- ---------- 3. 触发器 ----------
@@ -148,6 +195,7 @@ create trigger trg_members_updated before update on public.members
 alter table public.profiles enable row level security;
 alter table public.clans enable row level security;
 alter table public.members enable row level security;
+alter table public.marriages enable row level security;
 alter table public.relationships enable row level security;
 alter table public.clan_permissions enable row level security;
 
@@ -156,29 +204,25 @@ drop policy if exists "profiles_select_own" on public.profiles;
 create policy "profiles_select_own" on public.profiles for select
   using (id = auth.uid() or public.is_superadmin());
 drop policy if exists "profiles_insert_own" on public.profiles;
-create policy "profiles_insert_own" on public.profiles for insert
-  with check (id = auth.uid());
+create policy "profiles_insert_own" on public.profiles for insert with check (id = auth.uid());
 drop policy if exists "profiles_update_own" on public.profiles;
 create policy "profiles_update_own" on public.profiles for update
   using (id = auth.uid() or public.is_superadmin());
 drop policy if exists "profiles_admin_delete" on public.profiles;
-create policy "profiles_admin_delete" on public.profiles for delete
-  using (public.is_superadmin());
+create policy "profiles_admin_delete" on public.profiles for delete using (public.is_superadmin());
 
--- clans：所有人可读（族谱展示），登录用户可创建，创建者/管理员可改删
+-- clans
 drop policy if exists "clans_select_all" on public.clans;
 create policy "clans_select_all" on public.clans for select using (true);
 drop policy if exists "clans_insert_auth" on public.clans;
 create policy "clans_insert_auth" on public.clans for insert to authenticated
   with check (created_by = auth.uid() or public.is_superadmin());
 drop policy if exists "clans_update" on public.clans;
-create policy "clans_update" on public.clans for update to authenticated
-  using (public.can_manage_clan(id));
+create policy "clans_update" on public.clans for update to authenticated using (public.can_manage_clan(id));
 drop policy if exists "clans_delete" on public.clans;
-create policy "clans_delete" on public.clans for delete to authenticated
-  using (public.can_manage_clan(id));
+create policy "clans_delete" on public.clans for delete to authenticated using (public.can_manage_clan(id));
 
--- members：所有人可读，有编辑权限者可写
+-- members
 drop policy if exists "members_select_all" on public.members;
 create policy "members_select_all" on public.members for select using (true);
 drop policy if exists "members_insert" on public.members;
@@ -191,7 +235,20 @@ drop policy if exists "members_delete" on public.members;
 create policy "members_delete" on public.members for delete to authenticated
   using (public.can_edit_clan(clan_id));
 
--- relationships
+-- marriages
+drop policy if exists "marriages_select_all" on public.marriages;
+create policy "marriages_select_all" on public.marriages for select using (true);
+drop policy if exists "marriages_insert" on public.marriages;
+create policy "marriages_insert" on public.marriages for insert to authenticated
+  with check (public.can_edit_clan(clan_id));
+drop policy if exists "marriages_update" on public.marriages;
+create policy "marriages_update" on public.marriages for update to authenticated
+  using (public.can_edit_clan(clan_id));
+drop policy if exists "marriages_delete" on public.marriages;
+create policy "marriages_delete" on public.marriages for delete to authenticated
+  using (public.can_edit_clan(clan_id));
+
+-- relationships（旧）
 drop policy if exists "relations_select_all" on public.relationships;
 create policy "relations_select_all" on public.relationships for select using (true);
 drop policy if exists "relations_insert" on public.relationships;
@@ -204,7 +261,7 @@ drop policy if exists "relations_delete" on public.relationships;
 create policy "relations_delete" on public.relationships for delete to authenticated
   using (public.can_edit_clan(clan_id));
 
--- clan_permissions：本人可读，owner/超管可管理
+-- clan_permissions
 drop policy if exists "perm_select" on public.clan_permissions;
 create policy "perm_select" on public.clan_permissions for select to authenticated
   using (user_id = auth.uid() or public.can_manage_clan(clan_id));
@@ -218,7 +275,7 @@ drop policy if exists "perm_delete" on public.clan_permissions;
 create policy "perm_delete" on public.clan_permissions for delete to authenticated
   using (public.can_manage_clan(clan_id));
 
--- ---------- 5. Storage：成员照片 ----------
+-- ---------- 5. Storage ----------
 
 insert into storage.buckets (id, name, public) values ('photos', 'photos', true)
   on conflict (id) do update set public = true;
@@ -226,44 +283,69 @@ insert into storage.buckets (id, name, public) values ('photos', 'photos', true)
 drop policy if exists "photos_read" on storage.objects;
 create policy "photos_read" on storage.objects for select using (bucket_id = 'photos');
 drop policy if exists "photos_insert" on storage.objects;
-create policy "photos_insert" on storage.objects for insert to authenticated
-  with check (bucket_id = 'photos');
+create policy "photos_insert" on storage.objects for insert to authenticated with check (bucket_id = 'photos');
 drop policy if exists "photos_update" on storage.objects;
-create policy "photos_update" on storage.objects for update to authenticated
-  using (bucket_id = 'photos');
+create policy "photos_update" on storage.objects for update to authenticated using (bucket_id = 'photos');
 drop policy if exists "photos_delete" on storage.objects;
-create policy "photos_delete" on storage.objects for delete to authenticated
-  using (bucket_id = 'photos');
+create policy "photos_delete" on storage.objects for delete to authenticated using (bucket_id = 'photos');
 
--- ---------- 6. 示例数据（仅当数据库为空时插入，可安全重复执行） ----------
+-- ---------- 6. 示例数据（仅当数据库为空时插入，演示多任配偶各自子女） ----------
 
 do $$
 declare
   v_clan uuid;
-  a uuid; b uuid; c uuid; d uuid; e uuid; f uuid; g uuid;
+  a uuid; b uuid; c uuid; d uuid; e uuid; f uuid; g uuid; h uuid;
+  m1 uuid; m2 uuid; m3 uuid;
 begin
   if not exists (select 1 from public.clans limit 1) then
     insert into public.clans (name, surname, description, origin)
-    values ('张氏族谱（示例）', '张', '这是一个示例族谱，展示电子族谱的完整功能。登录后可自由编辑或创建新族谱。', '清河郡')
+    values ('张氏族谱（示例）', '张', '示例族谱：演示性别、身份证号、多任配偶及各自子女。女性成员记录到配偶与子女为止。', '清河郡')
     returning id into v_clan;
 
-    insert into public.members (clan_id, name, gender, generation, birth_date, death_date, birthplace, occupation, bio, is_deceased, display_order) values
-      (v_clan, '张守业', 'male', 1, '1920-03-15', '1998-11-20', '河北清河', '农民', '家族第一代，勤勉持家。', true, 1) returning id into a;
-    insert into public.members (clan_id, name, gender, generation, birth_date, birthplace, occupation, bio, display_order) values
-      (v_clan, '李秀兰', 'female', 1, '1923-07-08', '河北清河', '家庭主妇', '张守业之妻，贤良淑德。', 2) returning id into b;
-    insert into public.members (clan_id, name, gender, generation, birth_date, birthplace, occupation, bio, father_id, mother_id, display_order) values
-      (v_clan, '张建国', 'male', 2, '1950-05-12', '河北清河', '工程师', '第二代长子。', a, b, 3) returning id into c;
-    insert into public.members (clan_id, name, gender, generation, birth_date, birthplace, occupation, bio, father_id, mother_id, display_order) values
-      (v_clan, '张建平', 'male', 2, '1955-09-01', '河北清河', '教师', '第二代次子。', a, b, 4) returning id into d;
-    insert into public.members (clan_id, name, gender, generation, birth_date, birthplace, occupation, bio, display_order) values
-      (v_clan, '王淑芬', 'female', 2, '1952-12-20', '北京', '医生', '张建国之妻。', 5) returning id into e;
-    insert into public.members (clan_id, name, gender, generation, birth_date, birthplace, occupation, father_id, mother_id, display_order) values
-      (v_clan, '张伟', 'male', 3, '1978-04-18', '北京', '软件工程师', c, e, 6) returning id into f;
-    insert into public.members (clan_id, name, gender, generation, birth_date, birthplace, occupation, father_id, display_order) values
-      (v_clan, '张敏', 'female', 3, '1982-08-25', '河北清河', '会计师', d, 7) returning id into g;
+    -- 第一代：张守业（男），两任配偶
+    insert into public.members (clan_id, name, gender, id_card, generation, birth_date, death_date, birthplace, occupation, bio, is_deceased, display_order)
+    values (v_clan, '张守业', 'male', '', 1, '1920-03-15', '1998-11-20', '河北清河', '农民', '家族第一代，勤勉持家。', true, 1)
+    returning id into a;
 
-    insert into public.relationships (clan_id, person_a, person_b, type, start_date) values
-      (v_clan, a, b, 'spouse', '1945-06-01'),
-      (v_clan, c, e, 'spouse', '1975-10-01');
+    -- 第一任配偶：李秀兰（外姓配偶，不作为族谱成员单独记录）
+    insert into public.marriages (clan_id, person_id, order_index, spouse_name, spouse_gender, spouse_birth_date, spouse_death_date, start_date, note)
+    values (v_clan, a, 1, '李秀兰', 'female', '1923-07-08', '2001-02-11', '1945-06-01', '第一任妻子')
+    returning id into m1;
+
+    -- 第二任配偶：王氏
+    insert into public.marriages (clan_id, person_id, order_index, spouse_name, spouse_gender, spouse_birth_date, start_date, note)
+    values (v_clan, a, 2, '王氏', 'female', '1930-04-02', '1958-09-10', '第二任妻子')
+    returning id into m2;
+
+    -- 第一任的子女
+    insert into public.members (clan_id, name, gender, id_card, generation, father_id, marriage_id, birth_date, birthplace, occupation, bio, display_order)
+    values (v_clan, '张建国', 'male', '', 2, a, m1, '1950-05-12', '河北清河', '工程师', '第一任所生长子。', 2)
+    returning id into c;
+    insert into public.members (clan_id, name, gender, id_card, generation, father_id, marriage_id, birth_date, birthplace, occupation, bio, display_order)
+    values (v_clan, '张建平', 'male', '', 2, a, m1, '1955-09-01', '河北清河', '教师', '第一任所生次子。', 3)
+    returning id into d;
+    -- 第二任的子女
+    insert into public.members (clan_id, name, gender, id_card, generation, father_id, marriage_id, birth_date, birthplace, occupation, bio, display_order)
+    values (v_clan, '张建文', 'male', '', 2, a, m2, '1962-11-20', '河北清河', '医生', '第二任所生。', 4)
+    returning id into h;
+
+    -- 张建国的配偶与子女（张建国为男性，正常延续）
+    insert into public.marriages (clan_id, person_id, order_index, spouse_name, spouse_gender, spouse_birth_date, start_date, note)
+    values (v_clan, c, 1, '王淑芬', 'female', '1952-12-20', '1975-10-01', '配偶')
+    returning id into m3;
+    insert into public.members (clan_id, name, gender, id_card, generation, father_id, marriage_id, birth_date, birthplace, occupation, display_order)
+    values (v_clan, '张伟', 'male', '', 3, c, m3, '1978-04-18', '北京', '软件工程师', 5)
+    returning id into f;
+
+    -- 女性成员示例：张敏（女），只记录到配偶与子女，子女后代不再录入
+    insert into public.members (clan_id, name, gender, id_card, generation, father_id, marriage_id, birth_date, birthplace, occupation, display_order)
+    values (v_clan, '张敏', 'female', '', 3, d, null, '1982-08-25', '河北清河', '会计师', 6)
+    returning id into g;
+    insert into public.marriages (clan_id, person_id, order_index, spouse_name, spouse_gender, spouse_birth_date, start_date, note)
+    values (v_clan, g, 1, '刘志强', 'male', '1980-06-12', '2005-05-01', '女性成员：记录到配偶与子女为止')
+    returning id into b;
+    insert into public.members (clan_id, name, gender, id_card, generation, mother_id, marriage_id, birth_date, birthplace, display_order)
+    values (v_clan, '刘一诺', 'female', '', 4, g, b, '2008-03-10', '北京', 7)
+    returning id into e;
   end if;
 end $$;

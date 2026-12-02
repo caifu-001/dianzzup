@@ -1,15 +1,16 @@
 import { supabase } from './supabase'
-import type { Clan, Member, Relationship, Profile, ClanPermission, FamilyData, Gender } from './types'
+import type {
+  Clan, Member, Marriage, Profile, ClanPermission, FamilyData, Gender,
+  MarriageDraft, ChildDraft,
+} from './types'
 
 // ---------- 认证 ----------
 
 export async function signUp(email: string, password: string, displayName: string) {
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
+  return supabase.auth.signUp({
+    email, password,
     options: { data: { display_name: displayName } },
   })
-  return { data, error }
 }
 
 export async function signIn(email: string, password: string) {
@@ -47,13 +48,12 @@ export async function listClans(): Promise<Clan[]> {
   return (data ?? []) as Clan[]
 }
 
-export async function createClan(input: { name: string; surname: string; description: string; origin: string }, userId: string): Promise<Clan> {
+export async function createClan(
+  input: { name: string; surname: string; description: string; origin: string }, userId: string,
+): Promise<Clan> {
   const { data, error } = await supabase.from('clans').insert({
-    name: input.name,
-    surname: input.surname,
-    description: input.description,
-    origin: input.origin,
-    created_by: userId,
+    name: input.name, surname: input.surname, description: input.description,
+    origin: input.origin, created_by: userId,
   }).select().single()
   if (error) throw error
   return data as Clan
@@ -96,24 +96,140 @@ export async function deleteMember(id: string): Promise<void> {
   if (error) throw error
 }
 
-// ---------- 关系 ----------
+// ---------- 婚姻 ----------
 
-export async function listRelationships(clanId: string): Promise<Relationship[]> {
-  const { data, error } = await supabase.from('relationships').select('*').eq('clan_id', clanId)
+export async function listMarriages(clanId: string): Promise<Marriage[]> {
+  const { data, error } = await supabase.from('marriages').select('*')
+    .eq('clan_id', clanId).order('order_index', { ascending: true })
   if (error) throw error
-  return (data ?? []) as Relationship[]
+  return (data ?? []) as Marriage[]
 }
 
-export async function createRelationship(clanId: string, personA: string, personB: string, type: 'spouse' | 'other', startDate: string | null, note: string): Promise<void> {
-  const { error } = await supabase.from('relationships').insert({
-    clan_id: clanId, person_a: personA, person_b: personB, type, start_date: startDate, note,
-  })
+export type MarriageInput = Omit<Marriage, 'id' | 'clan_id' | 'created_at'>
+
+async function upsertMarriage(clanId: string, input: MarriageInput & { id?: string }): Promise<Marriage> {
+  const payload = { ...input, clan_id: clanId }
+  if (input.id) {
+    const { id: _ignore, ...patch } = payload as MarriageInput & { id?: string; clan_id: string }
+    void _ignore
+    const { data, error } = await supabase.from('marriages').update(patch).eq('id', input.id).select().single()
+    if (error) throw error
+    return data as Marriage
+  }
+  const { id: _ignore2, ...insert } = payload as MarriageInput & { id?: string; clan_id: string }
+  void _ignore2
+  const { data, error } = await supabase.from('marriages').insert(insert).select().single()
+  if (error) throw error
+  return data as Marriage
+}
+
+async function deleteMarriage(id: string): Promise<void> {
+  const { error } = await supabase.from('marriages').delete().eq('id', id)
   if (error) throw error
 }
 
-export async function deleteRelationship(id: string): Promise<void> {
-  const { error } = await supabase.from('relationships').delete().eq('id', id)
-  if (error) throw error
+function draftToMarriageInput(personId: string, d: MarriageDraft): MarriageInput {
+  return {
+    person_id: personId,
+    order_index: d.order_index,
+    spouse_name: d.spouse_name.trim(),
+    spouse_gender: d.spouse_gender,
+    spouse_id_card: d.spouse_id_card.trim(),
+    spouse_birth_date: d.spouse_birth_date,
+    spouse_death_date: d.spouse_death_date,
+    spouse_birthplace: d.spouse_birthplace.trim(),
+    spouse_occupation: d.spouse_occupation.trim(),
+    spouse_bio: d.spouse_bio.trim(),
+    spouse_photo_url: d.spouse_photo_url,
+    start_date: d.start_date,
+    end_date: d.end_date,
+    note: d.note.trim(),
+  }
+}
+
+function childToMemberInput(
+  clanId: string, marriageId: string, parent: Member, generation: number, c: ChildDraft, order: number,
+): MemberInput {
+  const maleParent = parent.gender === 'male'
+  void clanId
+  return {
+    name: c.name.trim(),
+    gender: c.gender,
+    id_card: c.id_card.trim(),
+    generation,
+    father_id: maleParent ? parent.id : null,
+    mother_id: maleParent ? null : parent.id,
+    marriage_id: marriageId,
+    birth_date: c.birth_date,
+    death_date: c.death_date,
+    birthplace: c.birthplace.trim(),
+    occupation: c.occupation.trim(),
+    bio: c.bio.trim(),
+    photo_url: c.photo_url,
+    is_deceased: c.is_deceased,
+    display_order: order,
+  }
+}
+
+/**
+ * 级联保存：成员基本信息 + 多任婚姻 + 每任婚姻的子女
+ * - 女性成员的子女仍正常写入，但世系图不会继续展开其后代
+ */
+export async function saveMemberWithFamily(
+  clanId: string,
+  basic: MemberInput,
+  editingId: string | null,
+  marriages: MarriageDraft[],
+): Promise<Member> {
+  // 1. 成员基本信息
+  const member = editingId
+    ? await (async () => {
+        await updateMember(editingId, basic)
+        const { data, error } = await supabase.from('members').select('*').eq('id', editingId).single()
+        if (error) throw error
+        return data as Member
+      })()
+    : await createMember(clanId, basic)
+
+  // 2. 现有婚姻与子女（用于清理被删除项）
+  const existingMarriages = await listMarriages(clanId).then((ms) => ms.filter((m) => m.person_id === member.id))
+  const existingChildren = await listMembers(clanId).then((ms) => ms.filter((m) => m.marriage_id))
+
+  const keepMarriageIds = new Set<string>()
+  const keepChildIds = new Set<string>()
+  let orderCounter = 0
+
+  // 3. 逐段婚姻保存
+  for (const draft of marriages) {
+    const saved = await upsertMarriage(clanId, {
+      ...draftToMarriageInput(member.id, draft),
+      ...(draft.id ? { id: draft.id } : {}),
+    })
+    keepMarriageIds.add(saved.id)
+
+    for (const child of draft.children) {
+      const input = childToMemberInput(clanId, saved.id, member, member.generation + 1, child, ++orderCounter)
+      if (child.id) {
+        await updateMember(child.id, input)
+        keepChildIds.add(child.id)
+      } else {
+        const created = await createMember(clanId, input)
+        keepChildIds.add(created.id)
+      }
+    }
+  }
+
+  // 4. 删除被移除的婚姻及其子女
+  for (const m of existingMarriages) {
+    if (!keepMarriageIds.has(m.id)) {
+      for (const c of existingChildren.filter((x) => x.marriage_id === m.id)) {
+        await deleteMember(c.id)
+      }
+      await deleteMarriage(m.id)
+    }
+  }
+
+  return member
 }
 
 // ---------- 照片 ----------
@@ -152,20 +268,25 @@ export async function removePermission(id: string): Promise<void> {
 
 // ---------- 导入导出 ----------
 
-export function exportFamily(clan: Clan, members: Member[], relationships: Relationship[]): void {
-  const memberKeyMap = new Map(members.map((m) => [m.id, m.id]))
+export function exportFamily(clan: Clan, members: Member[], marriages: Marriage[]): void {
+  const idToKey = new Map(members.map((m) => [m.id, m.id]))
   const data: FamilyData = {
     clan: { name: clan.name, surname: clan.surname, description: clan.description, origin: clan.origin },
     members: members.map((m) => ({
-      key: memberKeyMap.get(m.id)!,
-      name: m.name, gender: m.gender, generation: m.generation,
-      father_id: m.father_id, mother_id: m.mother_id,
+      key: idToKey.get(m.id)!,
+      name: m.name, gender: m.gender, id_card: m.id_card, generation: m.generation,
+      father_id: m.father_id, mother_id: m.mother_id, marriage_id: m.marriage_id,
       birth_date: m.birth_date, death_date: m.death_date,
       birthplace: m.birthplace, occupation: m.occupation, bio: m.bio,
       photo_url: m.photo_url, is_deceased: m.is_deceased, display_order: m.display_order,
     })),
-    relationships: relationships.map((r) => ({
-      a: r.person_a, b: r.person_b, type: r.type, start_date: r.start_date, note: r.note,
+    marriages: marriages.map((m) => ({
+      key: m.id, person_key: m.person_id,
+      order_index: m.order_index, spouse_name: m.spouse_name, spouse_gender: m.spouse_gender,
+      spouse_id_card: m.spouse_id_card, spouse_birth_date: m.spouse_birth_date,
+      spouse_death_date: m.spouse_death_date, spouse_birthplace: m.spouse_birthplace,
+      spouse_occupation: m.spouse_occupation, spouse_bio: m.spouse_bio,
+      spouse_photo_url: m.spouse_photo_url, start_date: m.start_date, end_date: m.end_date, note: m.note,
     })),
   }
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
@@ -183,10 +304,11 @@ export async function importFamily(file: File, userId: string): Promise<Clan> {
   if (!data.clan?.name || !Array.isArray(data.members)) throw new Error('文件格式不正确')
   const clan = await createClan(data.clan, userId)
   const idMap = new Map<string, string>()
+
   for (const m of data.members) {
     const created = await createMember(clan.id, {
-      name: m.name, gender: (m.gender || 'male') as Gender, generation: m.generation || 1,
-      father_id: null, mother_id: null,
+      name: m.name, gender: (m.gender || 'male') as Gender, id_card: m.id_card || '',
+      generation: m.generation || 1, father_id: null, mother_id: null, marriage_id: null,
       birth_date: m.birth_date || null, death_date: m.death_date || null,
       birthplace: m.birthplace || '', occupation: m.occupation || '', bio: m.bio || '',
       photo_url: m.photo_url || '', is_deceased: Boolean(m.is_deceased),
@@ -194,18 +316,31 @@ export async function importFamily(file: File, userId: string): Promise<Clan> {
     })
     idMap.set(m.key, created.id)
   }
+
+  const marriageIdMap = new Map<string, string>()
+  for (const mm of data.marriages || []) {
+    const personId = idMap.get(mm.person_key)
+    if (!personId) continue
+    const created = await upsertMarriage(clan.id, {
+      person_id: personId, order_index: mm.order_index, spouse_name: mm.spouse_name || '',
+      spouse_gender: (mm.spouse_gender || 'female') as Gender, spouse_id_card: mm.spouse_id_card || '',
+      spouse_birth_date: mm.spouse_birth_date || null, spouse_death_date: mm.spouse_death_date || null,
+      spouse_birthplace: mm.spouse_birthplace || '', spouse_occupation: mm.spouse_occupation || '',
+      spouse_bio: mm.spouse_bio || '', spouse_photo_url: mm.spouse_photo_url || '',
+      start_date: mm.start_date || null, end_date: mm.end_date || null, note: mm.note || '',
+    })
+    marriageIdMap.set(mm.key, created.id)
+  }
+
   for (const m of data.members) {
     const newId = idMap.get(m.key)
     if (!newId) continue
     const patch: Partial<MemberInput> = {}
     if (m.father_id && idMap.has(m.father_id)) patch.father_id = idMap.get(m.father_id)!
     if (m.mother_id && idMap.has(m.mother_id)) patch.mother_id = idMap.get(m.mother_id)!
+    if (m.marriage_id && marriageIdMap.has(m.marriage_id)) patch.marriage_id = marriageIdMap.get(m.marriage_id)!
     if (Object.keys(patch).length) await updateMember(newId, patch)
   }
-  for (const r of data.relationships || []) {
-    const a = idMap.get(r.a)
-    const b = idMap.get(r.b)
-    if (a && b) await createRelationship(clan.id, a, b, r.type, r.start_date || null, r.note || '')
-  }
+
   return clan
 }

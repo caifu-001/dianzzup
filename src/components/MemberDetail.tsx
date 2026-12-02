@@ -1,29 +1,30 @@
-import { X, Pencil, Trash2, Link2, Unlink } from 'lucide-react'
-import type { Member, Relationship } from '../lib/types'
+import { X, Pencil, Trash2, Info } from 'lucide-react'
+import type { Member, Marriage, Gender } from '../lib/types'
 
 interface Props {
   member: Member
   members: Member[]
-  relationships: Relationship[]
+  marriages: Marriage[]
   canEdit: boolean
   onClose: () => void
   onEdit: () => void
   onDelete: () => void
   onViewMember: (m: Member) => void
-  onAddSpouse: () => void
-  onRemoveSpouse: (relId: string) => void
 }
 
-export default function MemberDetail({ member, members, relationships, canEdit, onClose, onEdit, onDelete, onViewMember, onAddSpouse, onRemoveSpouse }: Props) {
+const CHINESE_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
+const orderLabel = (n: number) => CHINESE_NUM[n - 1] || String(n)
+const genderLabel = (g: Gender) => g === 'male' ? '男' : g === 'female' ? '女' : '其他'
+
+export default function MemberDetail({ member, members, marriages, canEdit, onClose, onEdit, onDelete, onViewMember }: Props) {
   const byId = new Map(members.map((m) => [m.id, m]))
   const father = member.father_id ? byId.get(member.father_id) : null
   const mother = member.mother_id ? byId.get(member.mother_id) : null
-  const children = members.filter((m) => m.father_id === member.id || m.mother_id === member.id)
-  const spouses = relationships
-    .filter((r) => r.type === 'spouse' && (r.person_a === member.id || r.person_b === member.id))
-    .map((r) => ({ rel: r, person: byId.get(r.person_a === member.id ? r.person_b : r.person_a) }))
-    .filter((x) => x.person)
-  const genderLabel = member.gender === 'male' ? '男' : member.gender === 'female' ? '女' : '其他'
+  const ownMarriages = marriages.filter((m) => m.person_id === member.id)
+
+  // 未归属到任何婚姻的子女（兼容旧数据）
+  const directChildren = members.filter((m) =>
+    (m.father_id === member.id || m.mother_id === member.id) && !m.marriage_id)
 
   const Item = ({ k, v, full }: { k: string; v: React.ReactNode; full?: boolean }) => (
     <div className={`detail-item ${full ? 'full' : ''}`}>
@@ -39,7 +40,7 @@ export default function MemberDetail({ member, members, relationships, canEdit, 
           <div>
             <h2>{member.name}</h2>
             <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <span className={`badge ${member.gender === 'female' ? 'badge-female' : member.gender === 'male' ? 'badge-male' : 'badge-other'}`}>{genderLabel}</span>
+              <span className={`badge ${member.gender === 'female' ? 'badge-female' : member.gender === 'male' ? 'badge-male' : 'badge-other'}`}>{genderLabel(member.gender)}</span>
               <span className="badge badge-gen">第 {member.generation} 代</span>
               {member.is_deceased && <span className="badge badge-deceased">已故</span>}
             </div>
@@ -61,6 +62,8 @@ export default function MemberDetail({ member, members, relationships, canEdit, 
         </div>
 
         <div className="detail-grid">
+          <Item k="性别" v={genderLabel(member.gender)} />
+          <Item k="身份证号" v={member.id_card} />
           <Item k="职业" v={member.occupation} />
           <Item k="出生地" v={member.birthplace} />
           <Item k="父亲" v={father
@@ -72,33 +75,59 @@ export default function MemberDetail({ member, members, relationships, canEdit, 
           <Item k="生平简介" v={member.bio} full />
         </div>
 
-        <div style={{ marginTop: 20 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <h3 style={{ fontSize: 15, margin: 0, color: 'var(--vermilion)' }}>配偶</h3>
-            {canEdit && <button className="btn btn-sm" onClick={onAddSpouse}><Link2 size={13} /> 添加配偶</button>}
+        {member.gender === 'female' && (
+          <div className="notice" style={{ margin: '4px 0 16px' }}>
+            <Info size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+            <div>按族谱规则，女性成员只记录到<b>配偶与子女</b>，子女后代不在本族谱中展开。</div>
           </div>
-          {spouses.length === 0
-            ? <div style={{ fontSize: 13, color: '#9c8c76', padding: '8px 0' }}>暂无配偶记录</div>
-            : spouses.map(({ rel, person }) => (
-              <div key={rel.id} className="perm-row">
-                <button className="btn btn-ghost btn-sm" style={{ padding: 0, flex: 1, textAlign: 'left' }} onClick={() => person && onViewMember(person)}>
-                  {person?.name}
-                </button>
-                <span style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{rel.start_date || ''}</span>
-                {canEdit && <button className="btn btn-ghost btn-sm" title="解除关系" onClick={() => onRemoveSpouse(rel.id)}><Unlink size={14} /></button>}
-              </div>
-            ))}
-        </div>
+        )}
 
         <div style={{ marginTop: 20 }}>
-          <h3 style={{ fontSize: 15, margin: '0 0 10px', color: 'var(--vermilion)' }}>子女（{children.length}）</h3>
-          {children.length === 0
-            ? <div style={{ fontSize: 13, color: '#9c8c76' }}>暂无子女记录</div>
-            : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {children.map((c) => (
+          <h3 style={{ fontSize: 15, margin: '0 0 10px', color: 'var(--vermilion)' }}>配偶与子女</h3>
+          {ownMarriages.length === 0 && directChildren.length === 0 && (
+            <div style={{ fontSize: 13, color: '#9c8c76', padding: '8px 0' }}>暂无配偶与子女记录{canEdit ? '，点击「编辑资料」添加' : ''}</div>
+          )}
+
+          {ownMarriages.map((m, idx) => {
+            const children = members.filter((c) => c.marriage_id === m.id)
+            return (
+              <div key={m.id} style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 12, marginBottom: 10, background: '#fffdf7' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                  <span className="badge badge-gen">第{orderLabel(idx + 1)}任</span>
+                  <b style={{ fontSize: 14 }}>{m.spouse_name || '（未填写姓名）'}</b>
+                  <span style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{genderLabel(m.spouse_gender)}</span>
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--ink-soft)', lineHeight: 1.9, marginBottom: 8 }}>
+                  {m.spouse_id_card && <div>身份证号：{m.spouse_id_card}</div>}
+                  {m.start_date && <div>结婚日期：{m.start_date}</div>}
+                  {m.spouse_birth_date && <div>出生：{m.spouse_birth_date}{m.spouse_death_date ? ` — ${m.spouse_death_date}` : ''}</div>}
+                  {m.spouse_occupation && <div>职业：{m.spouse_occupation}</div>}
+                  {m.note && <div>备注：{m.note}</div>}
+                </div>
+                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 5 }}>子女（{children.length}）</div>
+                {children.length === 0
+                  ? <div style={{ fontSize: 12, color: '#9c8c76' }}>暂无子女</div>
+                  : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {children.map((c) => (
+                        <button key={c.id} className="btn btn-sm" onClick={() => onViewMember(c)}>
+                          {c.name} <span style={{ fontSize: 10, color: '#9c8c76' }}>{genderLabel(c.gender)}</span>
+                        </button>
+                      ))}
+                    </div>}
+              </div>
+            )
+          })}
+
+          {directChildren.length > 0 && (
+            <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 12, background: '#fffdf7' }}>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>其他子女（{directChildren.length}）</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {directChildren.map((c) => (
                   <button key={c.id} className="btn btn-sm" onClick={() => onViewMember(c)}>{c.name}</button>
                 ))}
-              </div>}
+              </div>
+            </div>
+          )}
         </div>
 
         {canEdit && (
