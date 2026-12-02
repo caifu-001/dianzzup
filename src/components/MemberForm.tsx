@@ -4,6 +4,10 @@ import type { Member, Marriage, Gender, MarriageDraft, ChildDraft } from '../lib
 import { uploadPhoto } from '../lib/db'
 import type { MemberInput } from '../lib/db'
 import MarriageEditor from './MarriageEditor'
+import AreaSelect from './AreaSelect'
+import GenerationSelect from './GenerationSelect'
+import DateField from './DateField'
+import { parseDateValue, encodeDateValue, isAliveFromDate } from '../lib/format'
 
 interface Props {
   members: Member[]
@@ -107,6 +111,7 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
         id_card: form.id_card.trim(),
         birth_date: form.birth_date || null,
         death_date: form.death_date || null,
+        is_deceased: !isAliveFromDate(form.death_date),
       }, drafts)
       onClose()
     } catch (err) {
@@ -147,18 +152,13 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
             </div>
           </div>
           <div className="row">
-            <div className="field">
-              <label className="label">辈分（第几代）</label>
-              <input className="input" type="number" min="1" value={form.generation} onChange={(e) => set('generation', Number(e.target.value) || 1)} />
-            </div>
-            <div className="field">
-              <label className="label">出生日期</label>
-              <input className="input" type="date" value={form.birth_date || ''} onChange={(e) => set('birth_date', e.target.value || null)} />
-            </div>
-            <div className="field">
-              <label className="label">逝世日期</label>
-              <input className="input" type="date" value={form.death_date || ''} onChange={(e) => set('death_date', e.target.value || null)} />
-            </div>
+            <GenerationSelect value={form.generation} onChange={(g) => set('generation', g)} />
+            <DateField kind="birth" label="出生日期" value={form.birth_date}
+              parse={parseDateValue} encode={encodeDateValue}
+              onChange={(v) => set('birth_date', v)} />
+            <DateField kind="death" label="逝世日期" value={form.death_date}
+              parse={parseDateValue} encode={encodeDateValue}
+              onChange={(v) => set('death_date', v)} />
           </div>
           <div className="row">
             <div className="field">
@@ -177,9 +177,8 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
             </div>
           </div>
           <div className="row">
-            <div className="field">
-              <label className="label">出生地</label>
-              <input className="input" value={form.birthplace} onChange={(e) => set('birthplace', e.target.value)} placeholder="如：河北清河" />
+            <div style={{ flex: 2, minWidth: 0 }}>
+              <AreaSelect label="出生地（省 / 市 / 区县）" value={form.birthplace} onChange={(v) => set('birthplace', v)} />
             </div>
             <div className="field">
               <label className="label">职业</label>
@@ -204,11 +203,6 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
             <label className="label">生平简介</label>
             <textarea className="textarea" value={form.bio} onChange={(e) => set('bio', e.target.value)} placeholder="记录生平事迹、家族故事…" />
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, marginBottom: 18 }}>
-            <input type="checkbox" checked={form.is_deceased} onChange={(e) => set('is_deceased', e.target.checked)} />
-            已故
-          </label>
-
           {isFemale && (
             <div className="notice" style={{ marginBottom: 14 }}>
               <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />

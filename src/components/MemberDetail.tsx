@@ -1,5 +1,6 @@
 import { X, Pencil, Trash2, Info } from 'lucide-react'
 import type { Member, Marriage, Gender } from '../lib/types'
+import { generationLabel, formatBirthplace, formatDate } from '../lib/format'
 
 interface Props {
   member: Member
@@ -41,7 +42,7 @@ export default function MemberDetail({ member, members, marriages, canEdit, onCl
             <h2>{member.name}</h2>
             <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <span className={`badge ${member.gender === 'female' ? 'badge-female' : member.gender === 'male' ? 'badge-male' : 'badge-other'}`}>{genderLabel(member.gender)}</span>
-              <span className="badge badge-gen">第 {member.generation} 代</span>
+              <span className="badge badge-gen">{generationLabel(member.generation)}（第 {member.generation} 代）</span>
               {member.is_deceased && <span className="badge badge-deceased">已故</span>}
             </div>
           </div>
@@ -55,9 +56,9 @@ export default function MemberDetail({ member, members, marriages, canEdit, onCl
                 {member.name.slice(-2)}
               </div>}
           <div style={{ fontSize: 13, color: 'var(--ink-soft)', lineHeight: 2 }}>
-            <div>出生：{member.birth_date || '未知'}</div>
-            <div>逝世：{member.death_date || (member.is_deceased ? '已故' : '在世')}</div>
-            <div>籍贯：{member.birthplace || '未知'}</div>
+            <div>出生：{formatDate(member.birth_date, 'birth') || '未填'}</div>
+            <div>逝世：{formatDate(member.death_date, 'death')}</div>
+            <div>籍贯：{formatBirthplace(member.birthplace) || '未填'}</div>
           </div>
         </div>
 
@@ -65,7 +66,7 @@ export default function MemberDetail({ member, members, marriages, canEdit, onCl
           <Item k="性别" v={genderLabel(member.gender)} />
           <Item k="身份证号" v={member.id_card} />
           <Item k="职业" v={member.occupation} />
-          <Item k="出生地" v={member.birthplace} />
+          <Item k="出生地" v={formatBirthplace(member.birthplace)} />
           <Item k="父亲" v={father
             ? <button className="btn btn-ghost btn-sm" style={{ padding: 0 }} onClick={() => onViewMember(father)}>{father.name}</button>
             : ''} />
@@ -100,7 +101,7 @@ export default function MemberDetail({ member, members, marriages, canEdit, onCl
                 <div style={{ fontSize: 12, color: 'var(--ink-soft)', lineHeight: 1.9, marginBottom: 8 }}>
                   {m.spouse_id_card && <div>身份证号：{m.spouse_id_card}</div>}
                   {m.start_date && <div>结婚日期：{m.start_date}</div>}
-                  {m.spouse_birth_date && <div>出生：{m.spouse_birth_date}{m.spouse_death_date ? ` — ${m.spouse_death_date}` : ''}</div>}
+                  {(m.spouse_birth_date || m.spouse_death_date) && <div>出生：{formatDate(m.spouse_birth_date, 'birth') || '未填'}{m.spouse_death_date ? ` · 逝世：${formatDate(m.spouse_death_date, 'death')}` : ''}</div>}
                   {m.spouse_occupation && <div>职业：{m.spouse_occupation}</div>}
                   {m.note && <div>备注：{m.note}</div>}
                 </div>

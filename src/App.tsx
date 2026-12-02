@@ -11,6 +11,7 @@ import {
   type MemberInput,
 } from './lib/db'
 import type { Clan, Member, Marriage, MarriageDraft } from './lib/types'
+import { generationLabel, formatBirthplace, formatDate } from './lib/format'
 import FamilyTree from './components/FamilyTree'
 import MemberForm from './components/MemberForm'
 import MemberDetail from './components/MemberDetail'
@@ -300,7 +301,7 @@ export default function App() {
               </div>
               <select className="select" style={{ width: 130 }} value={genFilter} onChange={(e) => setGenFilter(e.target.value)}>
                 <option value="">全部辈分</option>
-                {generations.map((g) => <option key={g} value={g}>第 {g} 代</option>)}
+                {generations.map((g) => <option key={g} value={g}>{generationLabel(g)}（第 {g} 代）</option>)}
               </select>
               <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>共 {filteredMembers.length} 位成员</span>
             </div>
@@ -308,7 +309,7 @@ export default function App() {
               ? <div className="tree-empty" style={{ height: 280 }}><div style={{ fontSize: 36 }}>🔍</div><div>没有找到匹配的成员</div></div>
               : generations.filter((g) => filteredMembers.some((m) => m.generation === g)).map((g) => (
                 <div key={g} className="generation-group" style={{ padding: '14px 16px 0' }}>
-                  <div className="generation-title"><span className="badge badge-gen">第 {g} 代</span> · {filteredMembers.filter((m) => m.generation === g).length} 人</div>
+                  <div className="generation-title"><span className="badge badge-gen">{generationLabel(g)}（第 {g} 代）</span> · {filteredMembers.filter((m) => m.generation === g).length} 人</div>
                   <div className="member-grid" style={{ padding: 0 }}>
                     {filteredMembers.filter((m) => m.generation === g).map((m) => (
                       <div key={m.id} className="card member-card" onClick={() => setSelected(m)}>
@@ -325,9 +326,9 @@ export default function App() {
                           </div>
                         </div>
                         <div className="member-info">
-                          {m.birth_date && <div><span>出生</span><span>{m.birth_date}</span></div>}
+                          {formatDate(m.birth_date, 'birth') && <div><span>出生</span><span>{formatDate(m.birth_date, 'birth')}</span></div>}
                           {m.occupation && <div><span>职业</span><span>{m.occupation}</span></div>}
-                          {m.birthplace && <div><span>籍贯</span><span>{m.birthplace}</span></div>}
+                          {formatBirthplace(m.birthplace) && <div><span>籍贯</span><span>{formatBirthplace(m.birthplace)}</span></div>}
                         </div>
                       </div>
                     ))}

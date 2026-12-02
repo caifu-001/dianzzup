@@ -2,6 +2,9 @@ import { useState } from 'react'
 import { Plus, Trash2, ChevronDown, ChevronUp, UserPlus } from 'lucide-react'
 import type { MarriageDraft, ChildDraft, Gender, Member } from '../lib/types'
 import { uploadPhoto } from '../lib/db'
+import AreaSelect from './AreaSelect'
+import DateField from './DateField'
+import { parseDateValue, encodeDateValue } from '../lib/format'
 
 interface Props {
   owner: Member | null
@@ -142,19 +145,16 @@ export default function MarriageEditor({ owner, drafts, onChange, isFemale }: Pr
                     <label className="label">结婚日期</label>
                     <input className="input" type="date" value={m.start_date || ''} onChange={(e) => patchMarriage(m.key, { start_date: e.target.value || null })} />
                   </div>
-                  <div className="field">
-                    <label className="label">配偶出生日期</label>
-                    <input className="input" type="date" value={m.spouse_birth_date || ''} onChange={(e) => patchMarriage(m.key, { spouse_birth_date: e.target.value || null })} />
-                  </div>
-                  <div className="field">
-                    <label className="label">配偶逝世日期</label>
-                    <input className="input" type="date" value={m.spouse_death_date || ''} onChange={(e) => patchMarriage(m.key, { spouse_death_date: e.target.value || null })} />
-                  </div>
+                  <DateField kind="birth" label="配偶出生日期" value={m.spouse_birth_date}
+                    parse={parseDateValue} encode={encodeDateValue}
+                    onChange={(v) => patchMarriage(m.key, { spouse_birth_date: v })} />
+                  <DateField kind="death" label="配偶逝世日期" value={m.spouse_death_date}
+                    parse={parseDateValue} encode={encodeDateValue}
+                    onChange={(v) => patchMarriage(m.key, { spouse_death_date: v })} />
                 </div>
                 <div className="row">
-                  <div className="field">
-                    <label className="label">配偶籍贯</label>
-                    <input className="input" value={m.spouse_birthplace} onChange={(e) => patchMarriage(m.key, { spouse_birthplace: e.target.value })} placeholder="选填" />
+                  <div style={{ flex: 2, minWidth: 0 }}>
+                    <AreaSelect label="配偶籍贯（省 / 市 / 区县）" value={m.spouse_birthplace} onChange={(v) => patchMarriage(m.key, { spouse_birthplace: v })} />
                   </div>
                   <div className="field">
                     <label className="label">配偶职业</label>
@@ -211,17 +211,20 @@ export default function MarriageEditor({ owner, drafts, onChange, isFemale }: Pr
                         </div>
                       </div>
                       <div className="row">
-                        <div className="field">
-                          <label className="label">出生日期</label>
-                          <input className="input" type="date" value={c.birth_date || ''} onChange={(e) => patchChild(m.key, c.key, { birth_date: e.target.value || null })} />
-                        </div>
-                        <div className="field">
-                          <label className="label">出生地</label>
-                          <input className="input" value={c.birthplace} onChange={(e) => patchChild(m.key, c.key, { birthplace: e.target.value })} placeholder="选填" />
-                        </div>
+                        <DateField kind="birth" label="出生日期" value={c.birth_date}
+                          parse={parseDateValue} encode={encodeDateValue}
+                          onChange={(v) => patchChild(m.key, c.key, { birth_date: v })} />
+                        <DateField kind="death" label="逝世日期" value={c.death_date}
+                          parse={parseDateValue} encode={encodeDateValue}
+                          onChange={(v) => patchChild(m.key, c.key, { death_date: v, is_deceased: v !== null && v !== 'A' })} />
                         <div className="field">
                           <label className="label">职业</label>
                           <input className="input" value={c.occupation} onChange={(e) => patchChild(m.key, c.key, { occupation: e.target.value })} placeholder="选填" />
+                        </div>
+                      </div>
+                      <div className="row">
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <AreaSelect label="出生地（省 / 市 / 区县）" value={c.birthplace} onChange={(v) => patchChild(m.key, c.key, { birthplace: v })} />
                         </div>
                       </div>
                     </div>

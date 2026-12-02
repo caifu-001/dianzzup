@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, useEffect } from 'react'
 import { ZoomIn, ZoomOut, Maximize2 } from 'lucide-react'
 import type { Member, Marriage } from '../lib/types'
+import { generationLabel, formatDate, formatBirthplace } from '../lib/format'
 
 interface Props {
   members: Member[]
@@ -97,8 +98,10 @@ function initials(name: string) {
 }
 
 function yearText(m: Member) {
-  const b = m.birth_date ? m.birth_date.slice(0, 4) : ''
-  const d = m.death_date ? m.death_date.slice(0, 4) : (m.is_deceased ? '?' : '')
+  const bd = formatDate(m.birth_date, 'birth')
+  const dd = formatDate(m.death_date, 'death')
+  const b = bd && bd !== '不详' ? bd : ''
+  const d = dd && dd !== '在世' && dd !== '不详' ? dd : ''
   return b ? `${b}${d ? ` – ${d}` : ''}` : ''
 }
 
@@ -172,9 +175,9 @@ export default function FamilyTree({ members, marriages, onSelect, selectedId }:
           <text x="33" y="40" textAnchor="middle" fontSize="15" fontWeight="700" fill="#8b1e1e">{initials(member.name)}</text>
           <text x="64" y="30" fontSize="15" fontWeight="700" fill="#2b2018">{member.name}</text>
           <text x="64" y="48" fontSize="10.5" fill="#5c4a3a">
-            {member.gender === 'male' ? '男' : member.gender === 'female' ? '女' : '其他'} · 第{member.generation}代
+            {member.gender === 'male' ? '男' : member.gender === 'female' ? '女' : '其他'} · {generationLabel(member.generation)}
           </text>
-          <text x="12" y="69" fontSize="10" fill="#8b7b66">{yearText(member) || member.birthplace || ''}</text>
+          <text x="12" y="69" fontSize="10" fill="#8b7b66">{yearText(member) || formatBirthplace(member.birthplace) || ''}</text>
           {spouses.length > 0 && (
             <g transform={`translate(${NODE_W + 12}, 6)`}>
               {spouses.slice(0, 3).map((s, i) => (

@@ -1,0 +1,111 @@
+// 字段编码与展示格式化工具
+// 地址：省|市|区县（兼容旧版纯文本）
+// 日期：S:YYYY-MM-DD 阳历 / L:YYYY-MM-DD 农历 / U 不详 / A 在世（兼容旧版纯 YYYY-MM-DD）
+// 辈分：generation 为绝对代次，以参考代映射为「祖上/子嗣 N 代」称谓
+
+/** 辈分参考代：该代显示为「同辈」，往上为祖上，往下为子嗣 */
+export const GEN_ANCHOR = 5
+/** 下拉可选的代次范围 */
+export const GEN_RANGE = Array.from({ length: 20 }, (_, i) => i + 1)
+
+const CN_NUM = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
+
+function cnNumber(n: number): string {
+  if (n <= 10) return CN_NUM[n]
+  if (n < 20) return '十' + CN_NUM[n - 10]
+  const tens = Math.floor(n / 10)
+  const ones = n % 10
+  return CN_NUM[tens] + '十' + (ones ? CN_NUM[ones] : '')
+}
+
+/** 绝对代次 → 中文称谓（祖上N代 / 同辈 / 子嗣N代） */
+export function generationLabel(gen: number): string {
+  const d = gen - GEN_ANCHOR
+  if (d === 0) return '同辈'
+  if (d < 0) return `祖上${cnNumber(-d)}代`
+  return `子嗣${cnNumber(d)}代`
+}
+
+/** 带代次提示的完整称谓 */
+export function generationLabelFull(gen: number): string {
+  return `${generationLabel(gen)}（第${gen}代）`
+}
+
+// ---------- 地址 ----------
+
+/** 编码字符串 → { province, city, district }；旧版纯文本归入 province */
+export function parseBirthplace(v: string | null | undefined): { province: string; city: string; district: string } {
+  const raw = (v || '').trim()
+  if (!raw) return { province: '', city: '', district: '' }
+  if (raw.includes('|')) {
+    const [province = '', city = '', district = ''] = raw.split('|')
+    return { province, city, district }
+  }
+  return { province: raw, city: '', district: '' }
+}
+
+/** 三段 → 编码字符串 */
+export function encodeBirthplace(province: string, city: string, district: string): string {
+  return [province, city, district].filter(Boolean).join('|')
+}
+
+/** 编码 → 可展示文本；直辖市/特别行政区省略「市辖区」冗余层 */
+export function formatBirthplace(v: string | null | undefined): string {
+  const { province, city, district } = parseBirthplace(v)
+  if (!province) return ''
+  const parts: string[] = [province]
+  if (city && city !== '市辖区') parts.push(city)
+  if (district) parts.push(district)
+  return parts.join(' ')
+}
+
+// ---------- 日期 ----------
+
+export type DateType = 'solar' | 'lunar' | 'unknown' | 'alive' | 'empty'
+
+export interface DateValue {
+  type: DateType
+  date: string // YYYY-MM-DD
+}
+
+/** 编码字符串 → 日期值 */
+export function parseDateValue(v: string | null | undefined): DateValue {
+  const raw = (v || '').trim()
+  if (!raw) return { type: 'empty', date: '' }
+  if (raw === 'U') return { type: 'unknown', date: '' }
+  if (raw === 'A') return { type: 'alive', date: '' }
+  if (raw.startsWith('L:')) return { type: 'lunar', date: raw.slice(2) }
+  if (raw.startsWith('S:')) return { type: 'solar', date: raw.slice(2) }
+  // 旧版纯日期视为阳历
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return { type: 'solar', date: raw }
+  return { type: 'empty', date: '' }
+}
+
+/** 日期值 → 编码字符串 */
+export function encodeDateValue(v: DateValue): string | null {
+  switch (v.type) {
+    case 'solar': return v.date ? `S:${v.date}` : null
+    case 'lunar': return v.date ? `L:${v.date}` : null
+    case 'unknown': return 'U'
+    case 'alive': return 'A'
+    case 'empty': return null
+  }
+}
+
+/** 编码 → 可展示文本 */
+export function formatDate(v: string | null | undefined, kind: 'birth' | 'death' = 'birth'): string {
+  const { type, date } = parseDateValue(v)
+  switch (type) {
+    case 'solar': return date || '阳历不详'
+    case 'lunar': return `农历 ${date || '不详'}`
+    case 'unknown': return '不详'
+    case 'alive': return '在世'
+    case 'empty': return kind === 'death' ? '在世' : ''
+  }
+}
+
+/** 从逝世日期编码推断是否在世 */
+export function isAliveFromDate(v: string | null | undefined): boolean {
+  const { type } = parseDateValue(v)
+  return type === 'alive' || type === 'empty'
+}
