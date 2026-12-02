@@ -69,6 +69,8 @@ export interface Marriage {
   id: string
   clan_id: string
   person_id: string
+  /** 配偶指向系统内已有成员（关联建立时写入）；为 null 表示文本录入的配偶 */
+  spouse_member_id: string | null
   order_index: number
   spouse_name: string
   spouse_gender: Gender
@@ -128,6 +130,7 @@ export interface ChildDraft {
 export interface MarriageDraft {
   key: string
   id?: string
+  spouse_member_id?: string | null
   order_index: number
   spouse_name: string
   spouse_gender: Gender

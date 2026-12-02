@@ -31,7 +31,7 @@ const empty: MemberInput = {
 
 function marriageToDraft(m: Marriage, children: Member[]): MarriageDraft {
   return {
-    key: m.id, id: m.id, order_index: m.order_index,
+    key: m.id, id: m.id, spouse_member_id: m.spouse_member_id, order_index: m.order_index,
     spouse_name: m.spouse_name, spouse_gender: m.spouse_gender,
     spouse_id_card: m.spouse_id_card, spouse_birth_date: m.spouse_birth_date,
     spouse_death_date: m.spouse_death_date, spouse_birthplace: m.spouse_birthplace,

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Plus, Network, List, Search, Download, Upload, Settings2,
-  LogOut, LogIn, X, MapPin, CalendarDays, UserRound, Trash2,
+  LogOut, LogIn, X, MapPin, CalendarDays, UserRound, Trash2, Link2,
 } from 'lucide-react'
 import { useAuth } from './context/AuthContext'
 import {
@@ -18,6 +18,7 @@ import FamilyTree from './components/FamilyTree'
 import MemberForm from './components/MemberForm'
 import MemberDetail from './components/MemberDetail'
 import PermissionPanel from './components/PermissionPanel'
+import RelationManager from './components/RelationManager'
 
 function AuthPage({ onClose }: { onClose: () => void }) {
   const [mode, setMode] = useState<'login' | 'signup'>('login')
@@ -116,6 +117,8 @@ export default function App() {
   const [boundMemberId, setBoundMemberId] = useState<string | null>(null)
   // 字辈编辑弹窗
   const [genNamesOpen, setGenNamesOpen] = useState(false)
+  // 关系关联弹窗
+  const [relOpen, setRelOpen] = useState(false)
 
   const showToast = useCallback((msg: string, error = false) => {
     setToast({ msg, error })
@@ -322,6 +325,7 @@ export default function App() {
           {clan && canEdit && (
             <>
               <button className="btn" onClick={() => { setEditing(null); setDefaultGen(undefined); setFormOpen(true) }}><Plus size={15} /> 添加成员</button>
+              <button className="btn" onClick={() => setRelOpen(true)} title="将已有成员关联为夫妻/父子/父女/母子/母女"><Link2 size={15} /> 关系关联</button>
               <button className="btn" onClick={() => document.getElementById('import-file')?.click()}><Upload size={15} /> 导入</button>
               <input id="import-file" type="file" accept="application/json" style={{ display: 'none' }} onChange={async (e) => {
                 const f = e.target.files?.[0]
@@ -461,6 +465,11 @@ export default function App() {
       {permOpen && clan && user && (
         <PermissionPanel clanId={clan.id} clanName={clan.name} selfId={user.id} members={members}
           onClose={() => setPermOpen(false)} onToast={showToast} />
+      )}
+
+      {relOpen && clan && (
+        <RelationManager clanId={clan.id} members={members} marriages={marriages}
+          onClose={() => setRelOpen(false)} onChanged={loadClanData} onToast={showToast} />
       )}
 
       {authOpen && !user && <div className="modal-mask" style={{ zIndex: 80 }}><AuthPage onClose={() => setAuthOpen(false)} /></div>}

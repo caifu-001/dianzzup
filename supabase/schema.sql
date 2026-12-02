@@ -69,6 +69,7 @@ create table if not exists public.marriages (
   id uuid primary key default gen_random_uuid(),
   clan_id uuid not null references public.clans(id) on delete cascade,
   person_id uuid not null references public.members(id) on delete cascade,
+  spouse_member_id uuid references public.members(id) on delete set null,
   order_index int not null default 1,
   spouse_name text not null default '',
   spouse_gender text not null default 'female' check (spouse_gender in ('male', 'female', 'other')),

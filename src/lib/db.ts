@@ -136,6 +136,7 @@ async function deleteMarriage(id: string): Promise<void> {
 function draftToMarriageInput(personId: string, d: MarriageDraft): MarriageInput {
   return {
     person_id: personId,
+    spouse_member_id: d.spouse_member_id ?? null,
     order_index: d.order_index,
     spouse_name: d.spouse_name.trim(),
     spouse_gender: d.spouse_gender,
@@ -235,6 +236,113 @@ export async function saveMemberWithFamily(
   }
 
   return member
+}
+
+// ---------- 已有成员关系关联 ----------
+
+export type RelationKind = 'spouse' | 'father' | 'mother'
+
+export interface RelationInput {
+  kind: RelationKind
+  /** 主体成员（丈夫 / 父亲 / 母亲） */
+  personId: string
+  /** 关联成员（妻子 / 子女） */
+  relatedId: string
+  note?: string
+}
+
+/**
+ * 建立两个已有成员之间的关系。
+ * - spouse：在 personId 名下新增一段婚姻，spouse_member_id 指向 relatedId，
+ *   并把配偶信息从成员资料同步到文本字段，兼容现有展示。
+ * - father/mother：把 relatedId 的 father_id / mother_id 指向 personId。
+ */
+export async function linkRelation(clanId: string, input: RelationInput): Promise<void> {
+  const { kind, personId, relatedId, note = '' } = input
+  if (personId === relatedId) throw new Error('不能将成员与自身关联')
+
+  const { data: person } = await supabase.from('members').select('*').eq('id', personId).single()
+  const { data: related } = await supabase.from('members').select('*').eq('id', relatedId).single()
+  if (!person || !related) throw new Error('未找到所选成员')
+  const r = related as Member
+
+  if (kind === 'spouse') {
+    // 避免重复关联：任一方名下已存在指向对方的婚姻
+    const { data: dup } = await supabase.from('marriages').select('id')
+      .or(`and(person_id.eq.${personId},spouse_member_id.eq.${relatedId}),and(person_id.eq.${relatedId},spouse_member_id.eq.${personId})`)
+    if (dup && dup.length > 0) throw new Error('这两位成员已经关联为夫妻')
+    const own = await listMarriages(clanId).then((ms) => ms.filter((m) => m.person_id === personId))
+    const nextOrder = own.reduce((mx, m) => Math.max(mx, m.order_index), 0) + 1
+    const { error } = await supabase.from('marriages').insert({
+      clan_id: clanId,
+      person_id: personId,
+      spouse_member_id: relatedId,
+      order_index: nextOrder,
+      spouse_name: r.name,
+      spouse_gender: r.gender,
+      spouse_id_card: r.id_card || '',
+      spouse_birth_date: r.birth_date,
+      spouse_death_date: r.death_date,
+      spouse_birthplace: r.birthplace || '',
+      spouse_occupation: r.occupation || '',
+      spouse_bio: r.bio || '',
+      spouse_photo_url: r.photo_url || '',
+      start_date: null,
+      end_date: null,
+      note,
+    })
+    if (error) throw error
+    return
+  }
+
+  // father / mother：设置子女的父/母指向主体成员
+  const field: 'father_id' | 'mother_id' = kind === 'father' ? 'father_id' : 'mother_id'
+  // 防止循环：主体成员向上追溯的祖先链里不能包含将被设为子女的成员
+  const ancestors = await getAncestorIds(personId)
+  if (ancestors.includes(relatedId)) {
+    throw new Error('不能将长辈关联为自己的晚辈（会形成循环）')
+  }
+  await updateMember(relatedId, { [field]: personId } as Partial<MemberInput>)
+}
+
+/** 解除两个已有成员之间的关系 */
+export async function unlinkRelation(input: RelationInput): Promise<void> {
+  const { kind, personId, relatedId } = input
+  if (kind === 'spouse') {
+    // 删除双方在彼此名下的配偶关联婚姻，但保留其中已录入的子女
+    const { data: rows } = await supabase.from('marriages').select('id')
+      .or(`and(person_id.eq.${personId},spouse_member_id.eq.${relatedId}),and(person_id.eq.${relatedId},spouse_member_id.eq.${personId})`)
+    for (const row of rows ?? []) {
+      // 子女脱钩婚姻但保留（父/母字段仍在），避免误删资料
+      await supabase.from('members').update({ marriage_id: null }).eq('marriage_id', (row as { id: string }).id)
+      await supabase.from('marriages').delete().eq('id', (row as { id: string }).id)
+    }
+    return
+  }
+  const patch: Partial<MemberInput> = kind === 'father' ? { father_id: null } : { mother_id: null }
+  // 仅当确实指向主体成员时才清除，避免误删其他关系
+  const { data: child } = await supabase.from('members').select(kind === 'father' ? 'father_id' : 'mother_id')
+    .eq('id', relatedId).single()
+  const field = kind === 'father' ? 'father_id' : 'mother_id'
+  if ((child as Record<string, string | null> | null)?.[field] === personId) {
+    await updateMember(relatedId, patch)
+  }
+}
+
+/** 取某成员向上追溯的祖先链 id 集合（用于循环检测） */
+async function getAncestorIds(startId: string): Promise<string[]> {
+  const out: string[] = []
+  const seen = new Set<string>()
+  let cur: string | null = startId
+  while (cur && !seen.has(cur)) {
+    seen.add(cur)
+    out.push(cur)
+    const row: { father_id: string | null; mother_id: string | null } | null = await supabase
+      .from('members').select('father_id, mother_id').eq('id', cur).maybeSingle().then((res) => res.data as { father_id: string | null; mother_id: string | null } | null)
+    if (!row) break
+    cur = row.father_id || row.mother_id
+  }
+  return out
 }
 
 // ---------- 血脉匹配与融合 ----------
@@ -381,7 +489,7 @@ export function exportFamily(clan: Clan, members: Member[], marriages: Marriage[
       photo_url: m.photo_url, is_deceased: m.is_deceased, display_order: m.display_order,
     })),
     marriages: marriages.map((m) => ({
-      key: m.id, person_key: m.person_id,
+      key: m.id, person_key: m.person_id, spouse_member_id: m.spouse_member_id,
       order_index: m.order_index, spouse_name: m.spouse_name, spouse_gender: m.spouse_gender,
       spouse_id_card: m.spouse_id_card, spouse_birth_date: m.spouse_birth_date,
       spouse_death_date: m.spouse_death_date, spouse_birthplace: m.spouse_birthplace,
@@ -421,8 +529,9 @@ export async function importFamily(file: File, userId: string): Promise<Clan> {
   for (const mm of data.marriages || []) {
     const personId = idMap.get(mm.person_key)
     if (!personId) continue
+    const spouseMemberId = mm.spouse_member_id && idMap.has(mm.spouse_member_id) ? idMap.get(mm.spouse_member_id)! : null
     const created = await upsertMarriage(clan.id, {
-      person_id: personId, order_index: mm.order_index, spouse_name: mm.spouse_name || '',
+      person_id: personId, spouse_member_id: spouseMemberId, order_index: mm.order_index, spouse_name: mm.spouse_name || '',
       spouse_gender: (mm.spouse_gender || 'female') as Gender, spouse_id_card: mm.spouse_id_card || '',
       spouse_birth_date: mm.spouse_birth_date || null, spouse_death_date: mm.spouse_death_date || null,
       spouse_birthplace: mm.spouse_birthplace || '', spouse_occupation: mm.spouse_occupation || '',

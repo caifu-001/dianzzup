@@ -21,7 +21,9 @@ export default function MemberDetail({ member, members, marriages, canEdit, onCl
   const byId = new Map(members.map((m) => [m.id, m]))
   const father = member.father_id ? byId.get(member.father_id) : null
   const mother = member.mother_id ? byId.get(member.mother_id) : null
+  // 正向：本人名下的婚姻；反向：本人在他人名下作为关联配偶出现的婚姻
   const ownMarriages = marriages.filter((m) => m.person_id === member.id)
+  const reverseMarriages = marriages.filter((m) => m.spouse_member_id === member.id && m.person_id !== member.id)
 
   // 未归属到任何婚姻的子女（兼容旧数据）
   const directChildren = members.filter((m) =>
@@ -85,18 +87,37 @@ export default function MemberDetail({ member, members, marriages, canEdit, onCl
 
         <div style={{ marginTop: 20 }}>
           <h3 style={{ fontSize: 15, margin: '0 0 10px', color: 'var(--vermilion)' }}>配偶与子女</h3>
-          {ownMarriages.length === 0 && directChildren.length === 0 && (
-            <div style={{ fontSize: 13, color: '#9c8c76', padding: '8px 0' }}>暂无配偶与子女记录{canEdit ? '，点击「编辑资料」添加' : ''}</div>
+          {ownMarriages.length === 0 && reverseMarriages.length === 0 && directChildren.length === 0 && (
+            <div style={{ fontSize: 13, color: '#9c8c76', padding: '8px 0' }}>暂无配偶与子女记录{canEdit ? '，点击「编辑资料」或使用「关系关联」添加' : ''}</div>
           )}
+
+          {reverseMarriages.map((m) => {
+            const spouse = byId.get(m.person_id)
+            return (
+              <div key={`rev-${m.id}`} style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 12, marginBottom: 10, background: '#fffdf7' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="badge badge-gen">配偶</span>
+                  {spouse
+                    ? <button className="btn btn-ghost btn-sm" style={{ padding: 0 }} onClick={() => onViewMember(spouse)}>{spouse.name}（{genderLabel(spouse.gender)}）</button>
+                    : <b style={{ fontSize: 14 }}>{m.spouse_name}</b>}
+                  <span style={{ fontSize: 11, color: 'var(--ink-soft)' }}>（在其名下关联）</span>
+                </div>
+              </div>
+            )
+          })}
 
           {ownMarriages.map((m, idx) => {
             const children = members.filter((c) => c.marriage_id === m.id)
+            const spouseMember = m.spouse_member_id ? byId.get(m.spouse_member_id) : null
             return (
               <div key={m.id} style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 12, marginBottom: 10, background: '#fffdf7' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                   <span className="badge badge-gen">第{orderLabel(idx + 1)}任</span>
-                  <b style={{ fontSize: 14 }}>{m.spouse_name || '（未填写姓名）'}</b>
+                  {spouseMember
+                    ? <button className="btn btn-ghost btn-sm" style={{ padding: 0, fontSize: 14, fontWeight: 600 }} onClick={() => onViewMember(spouseMember)}>{spouseMember.name}</button>
+                    : <b style={{ fontSize: 14 }}>{m.spouse_name || '（未填写姓名）'}</b>}
                   <span style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{genderLabel(m.spouse_gender)}</span>
+                  {spouseMember && <span style={{ fontSize: 11, color: 'var(--vermilion)' }}>已关联成员</span>}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--ink-soft)', lineHeight: 1.9, marginBottom: 8 }}>
                   {m.spouse_id_card && <div>身份证号：{m.spouse_id_card}</div>}
