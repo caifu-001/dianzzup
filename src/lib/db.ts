@@ -22,7 +22,12 @@ export async function signOut() {
 }
 
 export async function getProfile(userId: string): Promise<Profile | null> {
-  const { data } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle()
+  // RLS 偶发 403 时降级：不抛出未捕获异常，用最小本地资料兜底
+  const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle()
+  if (error) {
+    console.warn('[profile] 读取用户资料失败，使用本地兜底:', error.message)
+    return { id: userId, display_name: '', avatar_url: null, role: 'viewer', created_at: '' } as Profile
+  }
   return data as Profile | null
 }
 
