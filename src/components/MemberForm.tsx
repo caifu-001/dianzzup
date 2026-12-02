@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { X, Upload, ImagePlus, AlertCircle } from 'lucide-react'
 import type { Member, Marriage, Gender, MarriageDraft, ChildDraft } from '../lib/types'
 import { uploadPhoto } from '../lib/db'
@@ -63,8 +63,13 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
+  // 仅在切换编辑对象时重置表单；不依赖 members/marriages 数组引用，
+  // 否则后台静默刷新会覆盖用户正在填写的内容。
+  const initialId = initial?.id ?? ''
+  const lastInitialId = useRef(initialId)
   useEffect(() => {
-    if (!initial) return
+    if (!initial || lastInitialId.current === initialId) return
+    lastInitialId.current = initialId
     setForm({
       name: initial.name, gender: initial.gender, id_card: initial.id_card || '',
       generation: initial.generation, father_id: initial.father_id, mother_id: initial.mother_id,
@@ -74,7 +79,7 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
     })
     const own = marriages.filter((m) => m.person_id === initial.id)
     setDrafts(own.map((m) => marriageToDraft(m, members.filter((c) => c.marriage_id === m.id))))
-  }, [initial, marriages, members])
+  }, [initialId])
 
   function set<K extends keyof MemberInput>(key: K, value: MemberInput[K]) {
     setForm((f) => ({ ...f, [key]: value }))

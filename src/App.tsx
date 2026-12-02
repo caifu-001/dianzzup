@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Plus, Network, List, Search, Download, Upload, Settings2,
   LogOut, LogIn, X, MapPin, CalendarDays, UserRound, Trash2,
@@ -95,7 +95,8 @@ export default function App() {
   const [view, setView] = useState<'tree' | 'list'>('tree')
   const [query, setQuery] = useState('')
   const [genFilter, setGenFilter] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [initialLoading, setInitialLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [dbError, setDbError] = useState('')
   const [selected, setSelected] = useState<Member | null>(null)
   const [formOpen, setFormOpen] = useState(false)
@@ -128,7 +129,7 @@ export default function App() {
 
   useEffect(() => {
     if (authLoading) return
-    loadClans().finally(() => setLoading(false))
+    loadClans().finally(() => setInitialLoading(false))
   }, [authLoading, loadClans])
 
   useEffect(() => {
@@ -140,7 +141,8 @@ export default function App() {
 
   const loadClanData = useCallback(async () => {
     if (!clanId) return
-    setLoading(true)
+    // 静默刷新：不再设置整页 loading，避免正在填写的表单被卸载
+    setRefreshing(true)
     try {
       const [m, mm, e, mg] = await Promise.all([
         listMembers(clanId), listMarriages(clanId), getCanEdit(clanId), getCanManage(clanId),
@@ -148,10 +150,20 @@ export default function App() {
       setMembers(m); setMarriages(mm); setCanEdit(e); setCanManage(mg)
       setDbError('')
     } catch (err) { setDbError((err as Error).message) }
-    finally { setLoading(false) }
+    finally { setRefreshing(false) }
   }, [clanId])
 
-  useEffect(() => { loadClanData() }, [loadClanData, user])
+  // 只在族谱切换或用户身份真正变化时加载数据。
+  // 关键：依赖 user?.id 而非 user 对象本体——Supabase token 刷新会产生新对象但 id 不变，
+  // 若依赖 user 会导致切回标签页时重复加载、整页重建、表单丢失。
+  const userId = user?.id ?? ''
+  const prevUserId = useRef(userId)
+  useEffect(() => {
+    if (clanId && (prevUserId.current !== userId || members.length === 0)) {
+      prevUserId.current = userId
+      loadClanData()
+    }
+  }, [clanId, userId])
 
   useEffect(() => { if (clanId) localStorage.setItem('zupu-clan', clanId) }, [clanId])
 
@@ -196,7 +208,7 @@ export default function App() {
     } catch (e) { showToast((e as Error).message, true) }
   }
 
-  if (authLoading || loading) {
+  if (authLoading || initialLoading) {
     return <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 14 }}>
       <div className="spinner" /><div style={{ color: 'var(--ink-soft)', fontSize: 13 }}>正在加载族谱…</div>
     </div>
@@ -240,6 +252,7 @@ export default function App() {
             <button className={view === 'list' ? 'active' : ''} onClick={() => setView('list')}><List size={15} /> 成员名录</button>
           </div>
           <div className="spacer" />
+          {refreshing && <span style={{ fontSize: 11, color: 'var(--ink-soft)' }}>更新中…</span>}
           {user && <button className="btn" onClick={() => setClanModal(true)}><Plus size={15} /> 新建族谱</button>}
           {clan && canEdit && (
             <>
