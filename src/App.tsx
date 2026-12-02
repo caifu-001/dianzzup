@@ -179,10 +179,17 @@ export default function App() {
   // 只在族谱切换或用户身份真正变化时加载数据。
   // 关键：依赖 user?.id 而非 user 对象本体——Supabase token 刷新会产生新对象但 id 不变，
   // 若依赖 user 会导致切回标签页时重复加载、整页重建、表单丢失。
+  // 同时必须跟踪 clanId：否则在两个都已有成员的族谱之间切换时不会重新加载，
+  // 页面会继续显示上一个族谱的成员数据。
   const userId = user?.id ?? ''
   const prevUserId = useRef(userId)
+  const prevClanId = useRef('')
   useEffect(() => {
-    if (clanId && (prevUserId.current !== userId || members.length === 0)) {
+    if (!clanId) return
+    const clanChanged = prevClanId.current !== clanId
+    const userChanged = prevUserId.current !== userId
+    if (clanChanged || userChanged || members.length === 0) {
+      prevClanId.current = clanId
       prevUserId.current = userId
       loadClanData()
     }
