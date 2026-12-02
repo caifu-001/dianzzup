@@ -120,7 +120,8 @@ export default function App() {
       setDbError('')
       return data
     } catch (e) {
-      setDbError((e as Error).message)
+      const msg = (e as Error).message
+      setDbError(msg.includes('schema cache') || msg.includes('404') ? '数据库尚未初始化（数据表不存在）' : msg)
       return []
     }
   }, [])
