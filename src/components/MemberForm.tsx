@@ -125,7 +125,6 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
     setSaving(true)
     setError('')
     try {
-      const parentGeneration = Math.max(1, form.generation - 1)
       let fatherId = form.father_id
       let motherId = form.mother_id
       if (!fatherId && newFatherName.trim()) {
@@ -154,8 +153,14 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
     }
   }
 
-  const fatherOptions = members.filter((m) => m.gender !== 'female' && m.id !== initial?.id)
-  const motherOptions = members.filter((m) => m.gender !== 'male' && m.id !== initial?.id)
+  // 父母应为上一代成员；已选中的旧数据即使代次不符也保留，避免编辑时丢失关联。
+  const parentGeneration = Math.max(1, form.generation - 1)
+  const fatherOptions = members.filter((m) =>
+    m.gender !== 'female' && m.id !== initial?.id
+    && (m.generation === parentGeneration || m.id === form.father_id))
+  const motherOptions = members.filter((m) =>
+    m.gender !== 'male' && m.id !== initial?.id
+    && (m.generation === parentGeneration || m.id === form.mother_id))
   const isFemale = form.gender === 'female'
 
   return (
@@ -210,11 +215,13 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
                 })}
               </select>
               {fatherOptions.length === 0 && (
-                <div style={{ fontSize: 11, color: '#9c8c76', marginTop: 4 }}>当前族谱暂无可选择的男性成员</div>
+                <div style={{ fontSize: 11, color: '#9c8c76', marginTop: 4 }}>
+                  当前族谱暂无第{parentGeneration}代男性成员；可在下方直接新建
+                </div>
               )}
               <input className="input" style={{ marginTop: 6, fontSize: 12 }} value={newFatherName}
                 onChange={(e) => setNewFatherName(e.target.value)}
-                placeholder={fatherOptions.length ? '不在列表？填姓名自动新建父亲' : '填写父亲姓名，自动新建为上一代成员'}
+                placeholder={fatherOptions.length ? '不在列表？填姓名自动新建父亲' : `填写第${parentGeneration}代父亲姓名，自动新建`}
                 disabled={Boolean(form.father_id)} />
             </div>
             <div className="field">
@@ -228,12 +235,12 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
               </select>
               {motherOptions.length === 0 && (
                 <div style={{ fontSize: 11, color: '#9c8c76', marginTop: 4 }}>
-                  当前族谱暂无其他女性成员；可在下方填写母亲姓名自动新建
+                  当前族谱暂无第{parentGeneration}代女性成员；可在下方直接新建
                 </div>
               )}
               <input className="input" style={{ marginTop: 6, fontSize: 12 }} value={newMotherName}
                 onChange={(e) => setNewMotherName(e.target.value)}
-                placeholder={motherOptions.length ? '不在列表？填姓名自动新建母亲' : '填写母亲姓名，自动新建为上一代成员'}
+                placeholder={motherOptions.length ? '不在列表？填姓名自动新建母亲' : `填写第${parentGeneration}代母亲姓名，自动新建`}
                 disabled={Boolean(form.mother_id)} />
             </div>
           </div>
