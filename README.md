@@ -41,6 +41,10 @@ GitHub Pages：`https://caifu-001.github.io/dianzzup/`
 
 执行后刷新网页即可。两个脚本均可重复执行。
 
+### 情况 C：登录后报 403 Forbidden（读取 profiles 失败）
+在 Supabase → SQL Editor 执行 [`supabase/fix-rls.sql`](supabase/fix-rls.sql) 全文。
+该脚本重建权限辅助函数（plpgsql 防内联递归）、拆分 profiles 读取策略、补齐授权并刷新 PostgREST 缓存，专门解决登录后 `profiles` 403 问题。执行后刷新网页（建议强制刷新 `Ctrl+F5`）即可。
+
 ## 本地开发
 
 ```bash
