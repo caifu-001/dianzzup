@@ -74,28 +74,45 @@ grant usage on schema public to anon, authenticated, service_role;
 grant select on public.clans, public.members, public.marriages, public.profiles to anon, authenticated, service_role;
 grant insert, update, delete on public.clans, public.members, public.marriages to authenticated, service_role;
 grant select, insert, update, delete on public.clan_permissions to authenticated, service_role;
-grant all on public.relationships to anon, authenticated, service_role;
+do $$
+begin
+  if to_regclass('public.relationships') is not null then
+    execute 'grant all on public.relationships to anon, authenticated, service_role';
+  end if;
+end $$;
 
 -- ---------- 4. 从旧配偶关系迁移为「第一任」婚姻记录 ----------
 
--- 旧 relationships 表中 spouse 关系 → marriages（取原关系中的姓名未知，仅建立占位）
--- 仅当该成员尚无婚姻记录且旧关系存在时插入
+-- 旧 relationships 表中 spouse 关系 → marriages（第一任）
+-- clan_id 直接取自关系行；配偶姓名/性别/身份证取自关系中的另一方成员（若存在）
+-- 仅当该成员尚无婚姻记录时插入，避免重复执行产生重复数据
 do $$
 declare
   r record;
 begin
-  if exists (select 1 from public.relationships limit 1) then
+  if to_regclass('public.relationships') is not null then
     for r in
-      select distinct person_a as pid from public.relationships where type = 'spouse'
+      select rel.clan_id, rel.person_a as pid, rel.person_b as sid, rel.note
+      from public.relationships rel
+      where rel.type = 'spouse'
       union
-      select distinct person_b as pid from public.relationships where type = 'spouse'
+      select rel.clan_id, rel.person_b as pid, rel.person_a as sid, rel.note
+      from public.relationships rel
+      where rel.type = 'spouse'
     loop
-      if not exists (select 1 from public.marriages where person_id = r.pid) then
-        insert into public.marriages (clan_id, person_id, order_index, spouse_name, spouse_gender, note)
-        select c.clan_id, r.pid, 1, '', 'female', '由旧版配偶关系迁移，请补充配偶姓名'
-        from public.clans c
-        where exists (select 1 from public.members m where m.id = r.pid and m.clan_id = c.id)
-        limit 1;
+      if exists (select 1 from public.members where id = r.pid)
+         and not exists (select 1 from public.marriages where person_id = r.pid) then
+        insert into public.marriages (clan_id, person_id, order_index, spouse_name, spouse_gender, spouse_id_card, note)
+        select
+          r.clan_id,
+          r.pid,
+          1,
+          coalesce(sp.name, ''),
+          coalesce(sp.gender, 'female'),
+          coalesce(sp.id_card, ''),
+          case when coalesce(r.note, '') = '' then '由旧版配偶关系迁移' else r.note end
+        from public.members sp
+        where sp.id = r.sid;
       end if;
     end loop;
   end if;
