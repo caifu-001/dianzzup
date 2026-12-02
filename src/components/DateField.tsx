@@ -33,7 +33,7 @@ export default function DateField({ value, onChange, kind, label, encode, parse 
           <option value="solar">阳历</option>
           <option value="lunar">农历</option>
           <option value="unknown">不详</option>
-          {(current.type === 'empty') && <option value="empty">未填</option>}
+          <option value="empty">未填</option>
         </select>
         {needsDate && (
           <input className="input" type="date" value={current.date} onChange={(e) => setDate(e.target.value)} style={{ flex: 1, minWidth: 0 }} />

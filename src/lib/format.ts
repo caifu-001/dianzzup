@@ -84,8 +84,9 @@ export function parseDateValue(v: string | null | undefined): DateValue {
 /** 日期值 → 编码字符串 */
 export function encodeDateValue(v: DateValue): string | null {
   switch (v.type) {
-    case 'solar': return v.date ? `S:${v.date}` : null
-    case 'lunar': return v.date ? `L:${v.date}` : null
+    // 即使尚未填写具体日期，也保留类型前缀，这样 parse 能识别为阳历/农历并显示日期输入框
+    case 'solar': return `S:${v.date}`
+    case 'lunar': return `L:${v.date}`
     case 'unknown': return 'U'
     case 'alive': return 'A'
     case 'empty': return null
