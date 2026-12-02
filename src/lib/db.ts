@@ -194,7 +194,7 @@ function draftToMarriageInput(personId: string, d: MarriageDraft): MarriageInput
 }
 
 function childToMemberInput(
-  clanId: string, marriageId: string, parent: Member, generation: number, c: ChildDraft, order: number,
+  clanId: string, marriageId: string, parent: Member, spouseId: string | null, generation: number, c: ChildDraft, order: number,
 ): MemberInput {
   const maleParent = parent.gender === 'male'
   void clanId
@@ -203,8 +203,9 @@ function childToMemberInput(
     gender: c.gender,
     id_card: c.id_card.trim(),
     generation,
-    father_id: maleParent ? parent.id : null,
-    mother_id: maleParent ? null : parent.id,
+    // 双方父母都关联：主体占一方，配偶占另一方，关系面板中父子/母女均可查看。
+    father_id: maleParent ? parent.id : spouseId,
+    mother_id: maleParent ? spouseId : parent.id,
     marriage_id: marriageId,
     birth_date: c.birth_date,
     death_date: c.death_date,
@@ -215,6 +216,42 @@ function childToMemberInput(
     is_deceased: c.is_deceased,
     display_order: order,
   }
+}
+
+/**
+ * 确保婚姻草稿中的配偶有正式成员档案，并返回可关联的 member id。
+ * - 已关联到有效成员：直接复用
+ * - 同名同性别同代成员已存在：复用，避免重复建档
+ * - 否则自动建成员，让「夫妻」在关系关联面板双向可见
+ */
+async function ensureSpouseMember(
+  clanId: string, owner: Member, draft: MarriageDraft, allMembers: Member[],
+): Promise<string | null> {
+  if (draft.spouse_member_id && allMembers.some((m) => m.id === draft.spouse_member_id)) {
+    return draft.spouse_member_id
+  }
+  const name = draft.spouse_name.trim()
+  if (!name) return null
+  const same = allMembers.find((m) =>
+    m.id !== owner.id && m.name === name && m.gender === draft.spouse_gender && m.generation === owner.generation)
+  if (same) return same.id
+  const created = await createMember(clanId, {
+    name,
+    gender: draft.spouse_gender,
+    id_card: draft.spouse_id_card.trim(),
+    generation: owner.generation,
+    father_id: null, mother_id: null, marriage_id: null,
+    birth_date: draft.spouse_birth_date,
+    death_date: draft.spouse_death_date,
+    birthplace: draft.spouse_birthplace.trim(),
+    occupation: draft.spouse_occupation.trim(),
+    bio: draft.spouse_bio.trim(),
+    photo_url: draft.spouse_photo_url,
+    is_deceased: !isAliveFromDate(draft.spouse_death_date),
+    display_order: allMembers.length + 1,
+  })
+  allMembers.push(created)
+  return created.id
 }
 
 /**
@@ -238,23 +275,26 @@ export async function saveMemberWithFamily(
     : await createMember(clanId, basic)
 
   // 2. 现有婚姻与子女（用于清理被删除项）
+  const allMembers = await listMembers(clanId)
   const existingMarriages = await listMarriages(clanId).then((ms) => ms.filter((m) => m.person_id === member.id))
-  const existingChildren = await listMembers(clanId).then((ms) => ms.filter((m) => m.marriage_id))
+  const existingChildren = allMembers.filter((m) => m.marriage_id)
 
   const keepMarriageIds = new Set<string>()
   const keepChildIds = new Set<string>()
   let orderCounter = 0
 
-  // 3. 逐段婚姻保存
+  // 3. 逐段婚姻保存：配偶自动建成员并回写 spouse_member_id
   for (const draft of marriages) {
+    const spouseMemberId = await ensureSpouseMember(clanId, member, draft, allMembers)
     const saved = await upsertMarriage(clanId, {
       ...draftToMarriageInput(member.id, draft),
+      spouse_member_id: spouseMemberId,
       ...(draft.id ? { id: draft.id } : {}),
     })
     keepMarriageIds.add(saved.id)
 
     for (const child of draft.children) {
-      const input = childToMemberInput(clanId, saved.id, member, member.generation + 1, child, ++orderCounter)
+      const input = childToMemberInput(clanId, saved.id, member, spouseMemberId, member.generation + 1, child, ++orderCounter)
       if (child.id) {
         await updateMember(child.id, input)
         keepChildIds.add(child.id)
