@@ -25,7 +25,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   async function refreshProfile() {
     if (!user) { setProfile(null); return }
     const p = await getProfile(user.id)
-    setProfile(p)
+    setProfile(p ? { ...p, email: p.email || (user.email ?? null) } : null)
   }
 
   useEffect(() => {

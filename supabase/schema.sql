@@ -17,9 +17,14 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   display_name text,
   avatar_url text,
-  role text not null default 'editor' check (role in ('admin', 'editor', 'viewer')),
+  email text,
+  role text not null default 'viewer' check (role in ('admin', 'manager', 'editor', 'viewer')),
+  status text not null default 'active' check (status in ('active', 'disabled')),
   created_at timestamptz not null default now()
 );
+create unique index if not exists profiles_email_key
+  on public.profiles (lower(email))
+  where email is not null;
 
 create table if not exists public.clans (
   id uuid primary key default gen_random_uuid(),
@@ -124,45 +129,168 @@ create table if not exists public.clan_permissions (
   constraint uq_clan_user unique (clan_id, user_id)
 );
 
--- ---------- 2. 权限辅助函数 ----------
+-- ---------- 2. 权限辅助函数（plpgsql security definer，防内联递归） ----------
+
+create or replace function public.is_active_user()
+returns boolean language plpgsql security definer set search_path = public stable as $$
+begin
+  return exists (select 1 from public.profiles where id = auth.uid() and status = 'active');
+end;
+$$;
 
 create or replace function public.is_superadmin()
-returns boolean language sql security definer set search_path = public stable as $$
-  select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin');
+returns boolean language plpgsql security definer set search_path = public stable as $$
+begin
+  return exists (
+    select 1 from public.profiles
+     where id = auth.uid() and role = 'admin' and status = 'active'
+  );
+end;
+$$;
+
+create or replace function public.is_platform_admin()
+returns boolean language plpgsql security definer set search_path = public stable as $$
+begin
+  return exists (
+    select 1 from public.profiles
+     where id = auth.uid() and role in ('admin', 'manager') and status = 'active'
+  );
+end;
+$$;
+
+create or replace function public.can_manage_accounts()
+returns boolean language plpgsql security definer set search_path = public stable as $$
+begin
+  return public.is_superadmin();
+end;
 $$;
 
 create or replace function public.has_clan_role(p_clan_id uuid, p_roles text[])
-returns boolean language sql security definer set search_path = public stable as $$
-  select exists (
+returns boolean language plpgsql security definer set search_path = public stable as $$
+begin
+  return public.is_active_user() and exists (
     select 1 from public.clan_permissions
-    where clan_id = p_clan_id and user_id = auth.uid() and role = any(p_roles)
+     where clan_id = p_clan_id and user_id = auth.uid() and role = any(p_roles)
   );
+end;
 $$;
 
 create or replace function public.can_edit_clan(p_clan_id uuid)
-returns boolean language sql security definer set search_path = public stable as $$
-  select public.is_superadmin() or public.has_clan_role(p_clan_id, array['owner', 'editor']);
+returns boolean language plpgsql security definer set search_path = public stable as $$
+begin
+  return public.is_superadmin()
+      or public.is_platform_admin()
+      or public.has_clan_role(p_clan_id, array['owner', 'editor']);
+end;
 $$;
 
 create or replace function public.can_manage_clan(p_clan_id uuid)
-returns boolean language sql security definer set search_path = public stable as $$
-  select public.is_superadmin() or public.has_clan_role(p_clan_id, array['owner']);
+returns boolean language plpgsql security definer set search_path = public stable as $$
+begin
+  return public.is_superadmin()
+      or public.is_platform_admin()
+      or public.has_clan_role(p_clan_id, array['owner']);
+end;
 $$;
+
+create or replace function public.admin_update_account(
+  p_user_id uuid,
+  p_display_name text default null,
+  p_role text default null,
+  p_status text default null
+) returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_old_role text;
+  v_old_status text;
+  v_admin_count integer;
+begin
+  if not public.is_superadmin() then
+    raise exception '只有超级管理员可以管理账号';
+  end if;
+
+  select role, status into v_old_role, v_old_status
+    from public.profiles where id = p_user_id;
+  if not found then
+    raise exception '账号不存在';
+  end if;
+
+  if p_user_id = auth.uid() and (p_role is not null or p_status is not null) then
+    raise exception '不能修改自己的角色或状态';
+  end if;
+  if p_role is not null and p_role not in ('admin', 'manager', 'editor', 'viewer') then
+    raise exception '角色无效';
+  end if;
+  if p_status is not null and p_status not in ('active', 'disabled') then
+    raise exception '账号状态无效';
+  end if;
+
+  if ((p_role is not null and p_role <> 'admin') or (p_status is not null and p_status = 'disabled'))
+     and v_old_role = 'admin' and v_old_status = 'active' then
+    select count(*) into v_admin_count
+      from public.profiles where role = 'admin' and status = 'active';
+    if v_admin_count <= 1 then
+      raise exception '至少保留一名启用状态的超级管理员';
+    end if;
+  end if;
+
+  update public.profiles
+     set display_name = case when p_display_name is null then display_name else nullif(trim(p_display_name), '') end,
+         role = coalesce(p_role, role),
+         status = coalesce(p_status, status)
+   where id = p_user_id;
+end;
+$$;
+
+grant execute on function public.is_active_user() to anon, authenticated, service_role;
+grant execute on function public.is_superadmin() to anon, authenticated, service_role;
+grant execute on function public.is_platform_admin() to anon, authenticated, service_role;
+grant execute on function public.can_manage_accounts() to authenticated, service_role;
+grant execute on function public.has_clan_role(uuid, text[]) to anon, authenticated, service_role;
+grant execute on function public.can_edit_clan(uuid) to anon, authenticated, service_role;
+grant execute on function public.can_manage_clan(uuid) to anon, authenticated, service_role;
+revoke all on function public.admin_update_account(uuid, text, text, text) from public, anon;
+grant execute on function public.admin_update_account(uuid, text, text, text) to authenticated, service_role;
 
 -- ---------- 3. 触发器 ----------
 
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  insert into public.profiles (id, display_name)
-  values (new.id, coalesce(new.raw_user_meta_data->>'display_name', split_part(new.email, '@', 1)))
-  on conflict (id) do nothing;
+  insert into public.profiles (id, display_name, email, role, status)
+  values (
+    new.id,
+    coalesce(nullif(new.raw_user_meta_data->>'display_name', ''), split_part(new.email, '@', 1)),
+    lower(new.email),
+    case when lower(new.email) = '767142066@qq.com' then 'admin' else 'viewer' end,
+    'active'
+  )
+  on conflict (id) do update set
+    email = excluded.email,
+    display_name = coalesce(nullif(profiles.display_name, ''), excluded.display_name);
   return new;
 end;
 $$;
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created after insert on auth.users
   for each row execute function public.handle_new_user();
+
+create or replace function public.handle_user_updated()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  update public.profiles p
+     set email = lower(new.email),
+         display_name = case
+           when nullif(p.display_name, '') is null
+           then coalesce(nullif(new.raw_user_meta_data->>'display_name', ''), split_part(new.email, '@', 1))
+           else p.display_name
+         end
+   where p.id = new.id;
+  return new;
+end;
+$$;
+drop trigger if exists on_auth_user_updated on auth.users;
+create trigger on_auth_user_updated after update on auth.users
+  for each row execute function public.handle_user_updated();
 
 create or replace function public.handle_new_clan()
 returns trigger language plpgsql security definer set search_path = public as $$
@@ -205,12 +333,18 @@ alter table public.clan_permissions enable row level security;
 -- profiles
 drop policy if exists "profiles_select_own" on public.profiles;
 create policy "profiles_select_own" on public.profiles for select
-  using (id = auth.uid() or public.is_superadmin());
+  using (id = auth.uid());
+drop policy if exists "profiles_select_superadmin" on public.profiles;
+create policy "profiles_select_superadmin" on public.profiles for select
+  using (public.is_superadmin());
 drop policy if exists "profiles_insert_own" on public.profiles;
 create policy "profiles_insert_own" on public.profiles for insert with check (id = auth.uid());
 drop policy if exists "profiles_update_own" on public.profiles;
-create policy "profiles_update_own" on public.profiles for update
-  using (id = auth.uid() or public.is_superadmin());
+create policy "profiles_update_own" on public.profiles for update to authenticated
+  using (id = auth.uid()) with check (id = auth.uid());
+drop policy if exists "profiles_update_superadmin" on public.profiles;
+create policy "profiles_update_superadmin" on public.profiles for update to authenticated
+  using (public.is_superadmin()) with check (public.is_superadmin());
 drop policy if exists "profiles_admin_delete" on public.profiles;
 create policy "profiles_admin_delete" on public.profiles for delete using (public.is_superadmin());
 
@@ -219,7 +353,7 @@ drop policy if exists "clans_select_all" on public.clans;
 create policy "clans_select_all" on public.clans for select using (true);
 drop policy if exists "clans_insert_auth" on public.clans;
 create policy "clans_insert_auth" on public.clans for insert to authenticated
-  with check (created_by = auth.uid() or public.is_superadmin());
+  with check (created_by = auth.uid() and public.is_active_user());
 drop policy if exists "clans_update" on public.clans;
 create policy "clans_update" on public.clans for update to authenticated using (public.can_manage_clan(id));
 drop policy if exists "clans_delete" on public.clans;
@@ -352,3 +486,16 @@ begin
     returning id into e;
   end if;
 end $$;
+
+-- ---------- 7. 表级授权（账号角色体系） ----------
+
+grant usage on schema public to anon, authenticated, service_role;
+grant select on public.clans, public.members, public.marriages, public.profiles to anon, authenticated, service_role;
+grant select on public.clan_permissions to authenticated, service_role;
+grant insert on public.profiles to authenticated, service_role;
+revoke update on public.profiles from authenticated;
+grant update (display_name, avatar_url) on public.profiles to authenticated;
+grant insert, update, delete on public.clans, public.members, public.marriages to authenticated, service_role;
+grant insert, update, delete on public.clan_permissions to authenticated, service_role;
+
+notify pgrst, 'reload schema';

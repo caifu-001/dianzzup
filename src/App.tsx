@@ -6,7 +6,7 @@ import {
 import { useAuth } from './context/AuthContext'
 import {
   listClans, createClan, deleteClan, listMembers, createMember, deleteMember,
-  listMarriages, saveMemberWithFamily, getCanEdit, getCanManage,
+  listMarriages, saveMemberWithFamily, getCanEdit, getCanManage, getCanManageAccounts,
   signIn, signUp, signOut, exportFamily, importFamily,
   buildLineageMarker, matchLineage, mergeIntoExisting, updateMember, updateClan,
   getBoundMemberId, promoteSpouseToMember,
@@ -20,6 +20,7 @@ import MemberDetail from './components/MemberDetail'
 import PermissionPanel from './components/PermissionPanel'
 import RelationManager from './components/RelationManager'
 import GeoAtlas from './components/GeoAtlas'
+import AccountManager from './components/AccountManager'
 
 function AuthPage({ onClose }: { onClose: () => void }) {
   const [mode, setMode] = useState<'login' | 'signup'>('login')
@@ -89,13 +90,14 @@ function AuthPage({ onClose }: { onClose: () => void }) {
 }
 
 export default function App() {
-  const { user, profile, loading: authLoading } = useAuth()
+  const { user, profile, loading: authLoading, refreshProfile } = useAuth()
   const [clans, setClans] = useState<Clan[]>([])
   const [clanId, setClanId] = useState<string>('')
   const [members, setMembers] = useState<Member[]>([])
   const [marriages, setMarriages] = useState<Marriage[]>([])
   const [canEdit, setCanEdit] = useState(false)
   const [canManage, setCanManage] = useState(false)
+  const [canManageAccounts, setCanManageAccounts] = useState(false)
   const [view, setView] = useState<'tree' | 'list' | 'geo'>('tree')
   const [query, setQuery] = useState('')
   const [genFilter, setGenFilter] = useState('')
@@ -109,6 +111,7 @@ export default function App() {
   const [clanModal, setClanModal] = useState(false)
   const [permOpen, setPermOpen] = useState(false)
   const [authOpen, setAuthOpen] = useState(false)
+  const [accountOpen, setAccountOpen] = useState(false)
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null)
   // 血脉融合待确认
   const [pendingFusion, setPendingFusion] = useState<{
@@ -184,6 +187,12 @@ export default function App() {
       loadClanData()
     }
   }, [clanId, userId])
+
+  // 账号管理入口只在超级管理员可见；角色/状态变化后自动重新判定
+  useEffect(() => {
+    if (!userId) { setCanManageAccounts(false); return }
+    getCanManageAccounts().then(setCanManageAccounts).catch(() => setCanManageAccounts(false))
+  }, [userId, profile?.role, profile?.status])
 
   useEffect(() => { if (clanId) localStorage.setItem('zupu-clan', clanId) }, [clanId])
 
@@ -302,7 +311,10 @@ export default function App() {
             <>
               <div className="user-chip"><UserRound size={14} /> {profile?.display_name || user.email?.split('@')[0]}
                 {profile?.role === 'admin' && <span style={{ color: 'var(--gold-soft)', fontSize: 11 }}>超管</span>}
+                {profile?.role === 'manager' && <span style={{ color: 'var(--gold-soft)', fontSize: 11 }}>管理员</span>}
+                {profile?.status === 'disabled' && <span style={{ color: '#d98a7c', fontSize: 11 }}>已停用</span>}
               </div>
+              {canManageAccounts && <button onClick={() => setAccountOpen(true)}><Settings2 size={14} /> 账号管理</button>}
               <button onClick={async () => { await signOut(); showToast('已退出登录') }}><LogOut size={14} /> 退出</button>
             </>
           ) : (
@@ -511,6 +523,11 @@ export default function App() {
       )}
 
       {authOpen && !user && <div className="modal-mask" style={{ zIndex: 80 }}><AuthPage onClose={() => setAuthOpen(false)} /></div>}
+
+      {accountOpen && user && canManageAccounts && (
+        <AccountManager clans={clans} selfId={user.id} onClose={() => setAccountOpen(false)}
+          onToast={showToast} onUpdated={async () => { await refreshProfile(); await loadClanData() }} />
+      )}
 
       {toast && <div className={`toast ${toast.error ? 'error' : ''}`}>{toast.msg}</div>}
     </div>

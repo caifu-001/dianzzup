@@ -2,7 +2,7 @@ import { supabase } from './supabase'
 import { isAliveFromDate } from './format'
 import type {
   Clan, Member, Marriage, Profile, ClanPermission, FamilyData, Gender,
-  MarriageDraft, ChildDraft, LineageMatch, LineageMarker,
+  MarriageDraft, ChildDraft, LineageMatch, LineageMarker, GlobalRole, AccountStatus,
 } from './types'
 
 // ---------- 认证 ----------
@@ -27,7 +27,10 @@ export async function getProfile(userId: string): Promise<Profile | null> {
   const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle()
   if (error) {
     console.warn('[profile] 读取用户资料失败，使用本地兜底:', error.message)
-    return { id: userId, display_name: '', avatar_url: null, role: 'viewer', created_at: '' } as Profile
+    return {
+      id: userId, display_name: '', avatar_url: null, email: null,
+      role: 'viewer', status: 'active', created_at: '',
+    } as Profile
   }
   return data as Profile | null
 }
@@ -42,6 +45,12 @@ export async function getCanEdit(clanId: string): Promise<boolean> {
 
 export async function getCanManage(clanId: string): Promise<boolean> {
   const { data, error } = await supabase.rpc('can_manage_clan', { p_clan_id: clanId })
+  if (error) return false
+  return Boolean(data)
+}
+
+export async function getCanManageAccounts(): Promise<boolean> {
+  const { data, error } = await supabase.rpc('can_manage_accounts')
   if (error) return false
   return Boolean(data)
 }
@@ -540,6 +549,34 @@ export async function listProfiles(): Promise<Profile[]> {
   const { data, error } = await supabase.from('profiles').select('*')
   if (error) return []
   return (data ?? []) as Profile[]
+}
+
+/** 超级管理员读取全部账号；非超管受 RLS 限制只能看到自己 */
+export async function listAccounts(): Promise<Profile[]> {
+  const { data, error } = await supabase.from('profiles').select('*').order('created_at', { ascending: true })
+  if (error) throw error
+  return (data ?? []) as Profile[]
+}
+
+/** 读取全部族谱权限，用于在账号管理中统计每个账号的授权情况 */
+export async function listAllPermissions(): Promise<ClanPermission[]> {
+  const { data, error } = await supabase.from('clan_permissions').select('*')
+  if (error) throw error
+  return (data ?? []) as ClanPermission[]
+}
+
+/** 超级管理员修改账号昵称/角色/状态；不能修改自己的角色或状态，且至少保留一名启用的超管 */
+export async function updateAccount(
+  userId: string,
+  patch: { display_name?: string; role?: GlobalRole; status?: AccountStatus },
+): Promise<void> {
+  const { error } = await supabase.rpc('admin_update_account', {
+    p_user_id: userId,
+    p_display_name: patch.display_name ?? null,
+    p_role: patch.role ?? null,
+    p_status: patch.status ?? null,
+  })
+  if (error) throw error
 }
 
 export async function setPermission(

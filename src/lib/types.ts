@@ -1,12 +1,16 @@
 export type Gender = 'male' | 'female' | 'other'
-export type GlobalRole = 'admin' | 'editor' | 'viewer'
+/** 平台角色：admin=超级管理员，manager=管理员，editor=编辑者，viewer=浏览者 */
+export type GlobalRole = 'admin' | 'manager' | 'editor' | 'viewer'
+export type AccountStatus = 'active' | 'disabled'
 export type ClanRole = 'owner' | 'editor' | 'viewer'
 
 export interface Profile {
   id: string
   display_name: string | null
   avatar_url: string | null
+  email: string | null
   role: GlobalRole
+  status: AccountStatus
   created_at: string
 }
 

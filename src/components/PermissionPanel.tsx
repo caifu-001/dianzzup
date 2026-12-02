@@ -34,8 +34,11 @@ export default function PermissionPanel({ clanId, clanName, selfId, members, onC
   const profileById = new Map(profiles.map((p) => [p.id, p]))
   const memberById = new Map(members.map((m) => [m.id, m]))
   const notAdded = profiles.filter((p) => !perms.some((x) => x.user_id === p.id))
-  const matched = email.trim()
-    ? profiles.filter((p) => p.display_name?.toLowerCase().includes(email.trim().toLowerCase())).slice(0, 5)
+  const kw = email.trim().toLowerCase()
+  const matched = kw
+    ? profiles.filter((p) =>
+        (p.display_name || '').toLowerCase().includes(kw)
+        || (p.email || '').toLowerCase().includes(kw)).slice(0, 5)
     : []
 
   async function add(userId: string, selectedRole: ClanRole, selectedMemberId: string | null) {
@@ -73,7 +76,7 @@ export default function PermissionPanel({ clanId, clanName, selfId, members, onC
         </div>
         <div className="notice">
           <ShieldAlert size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div>只有 <b>所有者（owner）</b> 可以管理权限。编辑者（editor）可增删改成员，浏览者（viewer）仅可查看。超级管理员（profiles.role = admin）可管理全部族谱。<b>绑定成员后，该账号登录即以该成员为中心录入上下代信息。</b></div>
+          <div>只有 <b>所有者（owner）</b>、<b>管理员</b>或<b>超级管理员</b>可以管理权限。编辑者（editor）可增删改成员，浏览者（viewer）仅可查看。管理员可管理全部族谱，超级管理员还可管理账号。<b>绑定成员后，该账号登录即以该成员为中心录入上下代信息。</b></div>
         </div>
 
         <div style={{ background: '#faf6ec', border: '1px solid var(--line)', borderRadius: 8, padding: 14, marginBottom: 20 }}>
@@ -101,14 +104,14 @@ export default function PermissionPanel({ clanId, clanName, selfId, members, onC
             <div style={{ marginTop: 6 }}>
               {matched.map((p) => (
                 <button key={p.id} className="btn btn-sm" style={{ marginRight: 6, marginBottom: 4 }} onClick={() => add(p.id, role, memberId || null)}>
-                  {p.display_name || p.id.slice(0, 8)}
+                  {p.display_name || p.email || p.id.slice(0, 8)}
                 </button>
               ))}
             </div>
           )}
           {!email && notAdded.length > 0 && (
             <div style={{ fontSize: 11, color: 'var(--ink-soft)', marginTop: 6 }}>
-              「添加」将赋予首位未授权用户：{notAdded[0].display_name || notAdded[0].id.slice(0, 8)}
+              「添加」将赋予首位未授权用户：{notAdded[0].display_name || notAdded[0].email || notAdded[0].id.slice(0, 8)}
             </div>
           )}
         </div>
@@ -121,7 +124,7 @@ export default function PermissionPanel({ clanId, clanName, selfId, members, onC
               return (
                 <div key={p.id} className="perm-row" style={{ flexWrap: 'wrap', gap: 6 }}>
                   <div className="name" style={{ minWidth: 120 }}>
-                    {prof?.display_name || p.user_id.slice(0, 12)}
+                    {prof?.display_name || prof?.email || p.user_id.slice(0, 12)}
                     {p.user_id === selfId && <span style={{ fontSize: 11, color: '#9c8c76', marginLeft: 6 }}>（我）</span>}
                   </div>
                   <select className="select" value={p.role} onChange={(e) => add(p.user_id, e.target.value as ClanRole, p.member_id)}>
