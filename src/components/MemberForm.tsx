@@ -20,6 +20,8 @@ interface Props {
   generationNames?: string
   /** 快速新建上一代成员（父母不在列表中时使用） */
   onQuickCreateMember: (name: string, gender: Gender, generation: number) => Promise<Member>
+  /** 把婚姻记录中的文本配偶转为正式成员并返回 */
+  onPromoteSpouse: (marriageId: string, generation: number) => Promise<Member>
   onSave: (input: MemberInput, drafts: MarriageDraft[], linkedChildIds: string[]) => Promise<void>
   onClose: () => void
 }
@@ -48,7 +50,7 @@ function marriageToDraft(m: Marriage, children: Member[]): MarriageDraft {
   }
 }
 
-export default function MemberForm({ members, marriages, initial, defaultGeneration, focusMemberId, generationNames, onQuickCreateMember, onSave, onClose }: Props) {
+export default function MemberForm({ members, marriages, initial, defaultGeneration, focusMemberId, generationNames, onQuickCreateMember, onPromoteSpouse, onSave, onClose }: Props) {
   const [form, setForm] = useState<MemberInput>(() => initial
     ? {
         name: initial.name, gender: initial.gender, id_card: initial.id_card || '',
@@ -127,6 +129,12 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
     try {
       let fatherId = form.father_id
       let motherId = form.mother_id
+      if (fatherId?.startsWith('spouse:')) {
+        fatherId = (await onPromoteSpouse(fatherId.slice(7), parentGeneration)).id
+      }
+      if (motherId?.startsWith('spouse:')) {
+        motherId = (await onPromoteSpouse(motherId.slice(7), parentGeneration)).id
+      }
       if (!fatherId && newFatherName.trim()) {
         const created = await onQuickCreateMember(newFatherName.trim(), 'male', parentGeneration)
         fatherId = created.id
@@ -161,6 +169,23 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
   const motherOptions = members.filter((m) =>
     m.gender !== 'male' && m.id !== initial?.id
     && (m.generation === parentGeneration || m.id === form.mother_id))
+  // 建成员时只填了配偶姓名、没有生成成员档案的，也要能作为父母候选。
+  const spouseOptions = (gender: Gender) => marriages
+    .filter((m) => {
+      const holder = members.find((x) => x.id === m.person_id)
+      if (!holder || holder.generation !== parentGeneration) return false
+      if (!m.spouse_name?.trim() || m.spouse_member_id) return false
+      if (members.some((x) => x.name === m.spouse_name.trim())) return false
+      return gender === 'female' ? m.spouse_gender !== 'male' : m.spouse_gender !== 'female'
+    })
+    .map((m) => ({
+      value: `spouse:${m.id}`,
+      label: `${m.spouse_name.trim()}（第${parentGeneration}代 · 配偶资料，选择后自动建成员）`,
+    }))
+  const fatherSpouseOptions = spouseOptions('male')
+  const motherSpouseOptions = spouseOptions('female')
+  const hasFatherSource = fatherOptions.length > 0 || fatherSpouseOptions.length > 0
+  const hasMotherSource = motherOptions.length > 0 || motherSpouseOptions.length > 0
   const isFemale = form.gender === 'female'
 
   return (
@@ -213,15 +238,25 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
                   const name = generationNameLabel(generationNames, m.generation)
                   return <option key={m.id} value={m.id}>{m.name}（第{m.generation}代{name ? ` · ${name}` : ''}）</option>
                 })}
+                {fatherSpouseOptions.length > 0 && (
+                  <optgroup label="配偶资料（选择后自动建成员）">
+                    {fatherSpouseOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </optgroup>
+                )}
               </select>
-              {fatherOptions.length === 0 && (
+              {!hasFatherSource && (
                 <div style={{ fontSize: 11, color: '#9c8c76', marginTop: 4 }}>
                   当前族谱暂无第{parentGeneration}代男性成员；可在下方直接新建
                 </div>
               )}
+              {fatherOptions.length === 0 && fatherSpouseOptions.length > 0 && (
+                <div style={{ fontSize: 11, color: '#8a6a1f', marginTop: 4 }}>
+                  可从「配偶资料」中选择，或在下方直接填写姓名新建
+                </div>
+              )}
               <input className="input" style={{ marginTop: 6, fontSize: 12 }} value={newFatherName}
                 onChange={(e) => setNewFatherName(e.target.value)}
-                placeholder={fatherOptions.length ? '不在列表？填姓名自动新建父亲' : `填写第${parentGeneration}代父亲姓名，自动新建`}
+                placeholder={hasFatherSource ? '不在列表？填姓名自动新建父亲' : `填写第${parentGeneration}代父亲姓名，自动新建`}
                 disabled={Boolean(form.father_id)} />
             </div>
             <div className="field">
@@ -232,15 +267,25 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
                   const name = generationNameLabel(generationNames, m.generation)
                   return <option key={m.id} value={m.id}>{m.name}（第{m.generation}代{name ? ` · ${name}` : ''}）</option>
                 })}
+                {motherSpouseOptions.length > 0 && (
+                  <optgroup label="配偶资料（选择后自动建成员）">
+                    {motherSpouseOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </optgroup>
+                )}
               </select>
-              {motherOptions.length === 0 && (
+              {!hasMotherSource && (
                 <div style={{ fontSize: 11, color: '#9c8c76', marginTop: 4 }}>
                   当前族谱暂无第{parentGeneration}代女性成员；可在下方直接新建
                 </div>
               )}
+              {motherOptions.length === 0 && motherSpouseOptions.length > 0 && (
+                <div style={{ fontSize: 11, color: '#8a6a1f', marginTop: 4 }}>
+                  已从第五代配偶资料中找到候选，可直接选择
+                </div>
+              )}
               <input className="input" style={{ marginTop: 6, fontSize: 12 }} value={newMotherName}
                 onChange={(e) => setNewMotherName(e.target.value)}
-                placeholder={motherOptions.length ? '不在列表？填姓名自动新建母亲' : `填写第${parentGeneration}代母亲姓名，自动新建`}
+                placeholder={hasMotherSource ? '不在列表？填姓名自动新建母亲' : `填写第${parentGeneration}代母亲姓名，自动新建`}
                 disabled={Boolean(form.mother_id)} />
             </div>
           </div>

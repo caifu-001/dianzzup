@@ -361,8 +361,9 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
               const anchorY = unit.y + CARD_H / 2
               const busY = Math.min(...kids.map((k) => k.y)) - 20
               const centers = kids.map((k) => k.x + CARD_W / 2).sort((a, b) => a - b)
-              const minX = centers[0]
-              const maxX = centers[centers.length - 1]
+              // 横向分支必须同时覆盖夫妻锚点，否则单子女时线宽为 0，看起来像断线。
+              const minX = Math.min(anchorX, centers[0])
+              const maxX = Math.max(anchorX, centers[centers.length - 1])
               return (
                 <g key={`marriage-children-${key}`}>
                   <circle cx={anchorX} cy={anchorY} r="4.5" fill="#c9a227" stroke="#fffdf8" strokeWidth="1.5" />

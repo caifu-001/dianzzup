@@ -9,7 +9,7 @@ import {
   listMarriages, saveMemberWithFamily, getCanEdit, getCanManage,
   signIn, signUp, signOut, exportFamily, importFamily,
   buildLineageMarker, matchLineage, mergeIntoExisting, updateMember, updateClan,
-  getBoundMemberId,
+  getBoundMemberId, promoteSpouseToMember,
   type MemberInput,
 } from './lib/db'
 import type { Clan, Member, Marriage, MarriageDraft, LineageMatch } from './lib/types'
@@ -207,6 +207,13 @@ export default function App() {
     }
     await loadClanData()
     return saved
+  }
+
+  // 把建族时只填了姓名的配偶升级为正式成员，并补充父母候选。
+  async function handlePromoteSpouse(marriageId: string, generation: number) {
+    const created = await promoteSpouseToMember(clanId, marriageId, generation)
+    await loadClanData()
+    return created
   }
 
   // 成员表单中快速新建父母：写入当前族谱并刷新选项，随后由表单自动选中。
@@ -463,6 +470,7 @@ export default function App() {
           focusMemberId={boundMemberId}
           generationNames={clan.generation_names}
           onQuickCreateMember={handleQuickCreateMember}
+          onPromoteSpouse={handlePromoteSpouse}
           onSave={handleSaveMember} onClose={() => { setFormOpen(false); setEditing(null); setDefaultGen(undefined) }} />
       )}
 

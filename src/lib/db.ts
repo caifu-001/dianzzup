@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { isAliveFromDate } from './format'
 import type {
   Clan, Member, Marriage, Profile, ClanPermission, FamilyData, Gender,
   MarriageDraft, ChildDraft, LineageMatch, LineageMarker,
@@ -89,6 +90,45 @@ export async function createMember(clanId: string, input: MemberInput): Promise<
   const { data, error } = await supabase.from('members').insert({ ...input, clan_id: clanId }).select().single()
   if (error) throw error
   return data as Member
+}
+
+/**
+ * 把婚姻记录中仅以文本录入的配偶升级为正式成员，并回写 spouse_member_id。
+ * 这样第五代建族时填写的妻子姓名，就能在后续作为母亲候选被选择。
+ */
+export async function promoteSpouseToMember(clanId: string, marriageId: string, generation: number): Promise<Member> {
+  const { data: marriage, error } = await supabase.from('marriages').select('*').eq('id', marriageId).single()
+  if (error) throw error
+  if (!marriage) throw new Error('未找到配偶资料')
+  if (!marriage.spouse_name?.trim()) throw new Error('配偶姓名为空')
+
+  if (marriage.spouse_member_id) {
+    const { data: existing } = await supabase.from('members').select('*').eq('id', marriage.spouse_member_id).single()
+    if (existing) return existing as Member
+  }
+
+  const created = await createMember(clanId, {
+    name: marriage.spouse_name.trim(),
+    gender: (marriage.spouse_gender || 'female') as Gender,
+    id_card: marriage.spouse_id_card || '',
+    generation,
+    father_id: null,
+    mother_id: null,
+    marriage_id: null,
+    birth_date: marriage.spouse_birth_date || null,
+    death_date: marriage.spouse_death_date || null,
+    birthplace: marriage.spouse_birthplace || '',
+    occupation: marriage.spouse_occupation || '',
+    bio: marriage.spouse_bio || '',
+    photo_url: marriage.spouse_photo_url || '',
+    is_deceased: !isAliveFromDate(marriage.spouse_death_date),
+    display_order: 0,
+  })
+  const { error: linkError } = await supabase.from('marriages')
+    .update({ spouse_member_id: created.id })
+    .eq('id', marriageId)
+  if (linkError) throw linkError
+  return created
 }
 
 export async function updateMember(id: string, patch: Partial<MemberInput>): Promise<void> {
