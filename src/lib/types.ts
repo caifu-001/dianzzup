@@ -16,9 +16,30 @@ export interface Clan {
   surname: string
   description: string
   origin: string
+  /** 字辈排序，按代用 | 分隔，如「仁|义|礼|智|信」；第 N 代对应第 N 项 */
+  generation_names: string
   created_by: string | null
   created_at: string
   updated_at: string
+}
+
+/** 血脉匹配结果 */
+export interface LineageMatch {
+  member_id: string
+  member_name: string
+  generation: number
+  matched_gens: number
+  detail: string
+}
+
+/** 血脉比对标记（连续 4 代：本人 + 父辈 + 祖辈/曾祖 + 子女） */
+export interface LineageMarker {
+  generation: number
+  self: { name: string; gender: Gender; birth: string }
+  father?: { name: string; gender: Gender; birth: string } | null
+  grandfather?: { name: string; gender: Gender; birth: string } | null
+  greatgrandfather?: { name: string; gender: Gender; birth: string } | null
+  children?: Array<{ name: string; gender: Gender; birth: string }>
 }
 
 export interface Member {
@@ -81,6 +102,8 @@ export interface ClanPermission {
   clan_id: string
   user_id: string
   role: ClanRole
+  /** 该账号在本族谱中对应的成员节点（以他为准录入上下 N 代） */
+  member_id: string | null
   created_at: string
   profile?: Profile
 }
@@ -122,7 +145,7 @@ export interface MarriageDraft {
 }
 
 export interface FamilyData {
-  clan: Omit<Clan, 'id' | 'created_at' | 'updated_at' | 'created_by'>
+  clan: Omit<Clan, 'id' | 'created_at' | 'updated_at' | 'created_by'> & { generation_names?: string }
   members: Array<Omit<Member, 'id' | 'clan_id' | 'created_at' | 'updated_at'> & { key: string }>
   marriages: Array<Omit<Marriage, 'id' | 'clan_id' | 'person_id' | 'created_at'> & { key: string; person_key: string }>
 }

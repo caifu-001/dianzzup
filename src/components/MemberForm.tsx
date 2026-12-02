@@ -14,7 +14,11 @@ interface Props {
   marriages: Marriage[]
   initial?: Member | null
   defaultGeneration?: number
-  onSave: (input: MemberInput, drafts: MarriageDraft[]) => Promise<void>
+  /** 以该成员为中心录入（账号绑定成员），其子女选项默认只列本支候选 */
+  focusMemberId?: string | null
+  /** 当前辈分对应的字辈字（用于录入提示） */
+  generationName?: string
+  onSave: (input: MemberInput, drafts: MarriageDraft[], linkedChildIds: string[]) => Promise<void>
   onClose: () => void
 }
 
@@ -42,7 +46,7 @@ function marriageToDraft(m: Marriage, children: Member[]): MarriageDraft {
   }
 }
 
-export default function MemberForm({ members, marriages, initial, defaultGeneration, onSave, onClose }: Props) {
+export default function MemberForm({ members, marriages, initial, defaultGeneration, focusMemberId, generationName, onSave, onClose }: Props) {
   const [form, setForm] = useState<MemberInput>(() => initial
     ? {
         name: initial.name, gender: initial.gender, id_card: initial.id_card || '',
@@ -62,6 +66,11 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
   const [uploading, setUploading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  // 关联已有成员为子女（father_id/mother_id 指向当前成员）
+  const [linkedChildren, setLinkedChildren] = useState<string[]>(() => {
+    if (!initial) return []
+    return members.filter((m) => m.father_id === initial.id || m.mother_id === initial.id).map((m) => m.id)
+  })
 
   // 仅在切换编辑对象时重置表单；不依赖 members/marriages 数组引用，
   // 否则后台静默刷新会覆盖用户正在填写的内容。
@@ -79,6 +88,7 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
     })
     const own = marriages.filter((m) => m.person_id === initial.id)
     setDrafts(own.map((m) => marriageToDraft(m, members.filter((c) => c.marriage_id === m.id))))
+    setLinkedChildren(members.filter((m) => m.father_id === initial.id || m.mother_id === initial.id).map((m) => m.id))
   }, [initialId])
 
   function set<K extends keyof MemberInput>(key: K, value: MemberInput[K]) {
@@ -117,7 +127,7 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
         birth_date: form.birth_date || null,
         death_date: form.death_date || null,
         is_deceased: !isAliveFromDate(form.death_date),
-      }, drafts)
+      }, drafts, linkedChildren)
       onClose()
     } catch (err) {
       setError(`保存失败：${(err as Error).message}`)
@@ -157,7 +167,14 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
             </div>
           </div>
           <div className="row">
-            <GenerationSelect value={form.generation} onChange={(g) => set('generation', g)} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <GenerationSelect value={form.generation} onChange={(g) => set('generation', g)} />
+              {generationName && (
+                <div style={{ fontSize: 11, color: 'var(--vermilion)', marginTop: 4 }}>
+                  本代字辈：「{generationName}」—— 姓名中建议含此字
+                </div>
+              )}
+            </div>
             <DateField kind="birth" label="出生日期" value={form.birth_date}
               parse={parseDateValue} encode={encodeDateValue}
               onChange={(v) => set('birth_date', v)} />
@@ -179,6 +196,27 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
                 <option value="">— 无 —</option>
                 {motherOptions.map((m) => <option key={m.id} value={m.id}>{m.name}（第{m.generation}代）</option>)}
               </select>
+            </div>
+          </div>
+          <div className="field">
+            <label className="label">关联子女（选择已有成员作为子女，可多选）</label>
+            <div style={{ fontSize: 11, color: 'var(--ink-soft)', marginBottom: 6 }}>
+              勾选后，这些成员的父亲/母亲会指向本人，世系图自动连线；新建子女请在下方「婚姻与子女」中录入。
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 120, overflowY: 'auto', padding: 8, border: '1px solid var(--line)', borderRadius: 6, background: '#fffdf7' }}>
+              {members.filter((m) => m.id !== initial?.id && m.id !== focusMemberId).length === 0 && (
+                <span style={{ fontSize: 12, color: '#9c8c76' }}>暂无可关联的其他成员</span>
+              )}
+              {members.filter((m) => m.id !== initial?.id && m.id !== focusMemberId).map((m) => {
+                const checked = linkedChildren.includes(m.id)
+                return (
+                  <label key={m.id} className={`btn btn-sm ${checked ? 'btn-primary' : ''}`} style={{ cursor: 'pointer', fontWeight: checked ? 600 : 400 }}>
+                    <input type="checkbox" checked={checked} style={{ display: 'none' }}
+                      onChange={(e) => setLinkedChildren((ids) => e.target.checked ? [...ids, m.id] : ids.filter((x) => x !== m.id))} />
+                    {m.name} <span style={{ fontSize: 10, opacity: 0.8 }}>第{m.generation}代</span>
+                  </label>
+                )
+              })}
             </div>
           </div>
           <div className="row">

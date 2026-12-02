@@ -1,7 +1,7 @@
 import { supabase } from './supabase'
 import type {
   Clan, Member, Marriage, Profile, ClanPermission, FamilyData, Gender,
-  MarriageDraft, ChildDraft,
+  MarriageDraft, ChildDraft, LineageMatch, LineageMarker,
 } from './types'
 
 // ---------- 认证 ----------
@@ -54,17 +54,17 @@ export async function listClans(): Promise<Clan[]> {
 }
 
 export async function createClan(
-  input: { name: string; surname: string; description: string; origin: string }, userId: string,
+  input: { name: string; surname: string; description: string; origin: string; generation_names?: string }, userId: string,
 ): Promise<Clan> {
   const { data, error } = await supabase.from('clans').insert({
     name: input.name, surname: input.surname, description: input.description,
-    origin: input.origin, created_by: userId,
+    origin: input.origin, generation_names: input.generation_names || '', created_by: userId,
   }).select().single()
   if (error) throw error
   return data as Clan
 }
 
-export async function updateClan(id: string, patch: Partial<Pick<Clan, 'name' | 'surname' | 'description' | 'origin'>>): Promise<void> {
+export async function updateClan(id: string, patch: Partial<Pick<Clan, 'name' | 'surname' | 'description' | 'origin' | 'generation_names'>>): Promise<void> {
   const { error } = await supabase.from('clans').update(patch).eq('id', id)
   if (error) throw error
 }
@@ -237,6 +237,99 @@ export async function saveMemberWithFamily(
   return member
 }
 
+// ---------- 血脉匹配与融合 ----------
+
+/** 从成员列表构建血脉比对标记：本人 + 父/祖/曾祖 + 子女 */
+export function buildLineageMarker(
+  input: MemberInput, allMembers: Member[], marriages: MarriageDraft[],
+): LineageMarker {
+  const byId = new Map(allMembers.map((m) => [m.id, m]))
+  const node = (m?: Member | null) => m
+    ? { name: m.name, gender: m.gender, birth: m.birth_date || '' }
+    : null
+  const father = input.father_id ? byId.get(input.father_id) ?? null : null
+  const grandfather = father?.father_id ? byId.get(father.father_id) ?? null : null
+  const great = grandfather?.father_id ? byId.get(grandfather.father_id) ?? null : null
+  const children = marriages.flatMap((mm) => mm.children)
+    .filter((c) => c.name.trim())
+    .map((c) => ({ name: c.name.trim(), gender: c.gender, birth: c.birth_date || '' }))
+  return {
+    generation: input.generation,
+    self: { name: input.name.trim(), gender: input.gender, birth: input.birth_date || '' },
+    father: node(father),
+    grandfather: node(grandfather),
+    greatgrandfather: node(great),
+    children,
+  }
+}
+
+/** 调用数据库血脉匹配函数，查找连续 4 代相同的已有成员 */
+export async function matchLineage(marker: LineageMarker): Promise<LineageMatch[]> {
+  const { data, error } = await supabase.rpc('match_lineage', { p_marker: marker })
+  if (error) throw error
+  return (data ?? []) as LineageMatch[]
+}
+
+/** 获取某用户在本族谱绑定的成员 id */
+export async function getBoundMemberId(clanId: string, userId: string): Promise<string | null> {
+  const { data } = await supabase.from('clan_permissions')
+    .select('member_id').eq('clan_id', clanId).eq('user_id', userId).maybeSingle()
+  return (data?.member_id as string | null) ?? null
+}
+
+/**
+ * 血脉融合：确认后把「待录入成员」归并到已匹配的成员。
+ * - 用匹配成员的 id 作为编辑目标，把表单里填写的子女作为该成员的子女保存
+ * - 仅补充匹配成员尚为空的字段，不覆盖已有数据
+ * - 返回融合后的成员
+ */
+export async function mergeIntoExisting(
+  clanId: string, targetId: string, basic: MemberInput, marriages: MarriageDraft[],
+  linkedChildIds: string[] = [],
+): Promise<Member> {
+  const { data: target, error } = await supabase.from('members').select('*').eq('id', targetId).single()
+  if (error || !target) throw error ?? new Error('未找到匹配的血脉成员')
+  const t = target as Member
+  // 只补充空字段，不覆盖已有资料
+  const patch: Partial<MemberInput> = {}
+  if (!t.id_card && basic.id_card) patch.id_card = basic.id_card
+  if (!t.birth_date && basic.birth_date) patch.birth_date = basic.birth_date
+  if (!t.death_date && basic.death_date) patch.death_date = basic.death_date
+  if (!t.birthplace && basic.birthplace) patch.birthplace = basic.birthplace
+  if (!t.occupation && basic.occupation) patch.occupation = basic.occupation
+  if (!t.bio && basic.bio) patch.bio = basic.bio
+  if (!t.photo_url && basic.photo_url) patch.photo_url = basic.photo_url
+  if (Object.keys(patch).length) await updateMember(targetId, patch)
+
+  // 追加补全子女（不覆盖目标成员已有婚姻/子女）：
+  // 只创建目标成员名下尚不存在的同名子女
+  const existingChildren = await listMembers(clanId).then((ms) => ms.filter(
+    (m) => m.father_id === targetId || m.mother_id === targetId,
+  ))
+  const existingNames = new Set(existingChildren.map((c) => `${c.name}|${c.gender}`))
+  const newChildren = marriages.flatMap((mm) => mm.children).filter((c) => c.name.trim())
+  let order = existingChildren.length
+  for (const c of newChildren) {
+    if (existingNames.has(`${c.name.trim()}|${c.gender}`)) continue
+    await createMember(clanId, {
+      name: c.name.trim(), gender: c.gender, id_card: c.id_card.trim(),
+      generation: t.generation + 1,
+      father_id: t.gender === 'female' ? null : t.id,
+      mother_id: t.gender === 'female' ? t.id : null,
+      marriage_id: null,
+      birth_date: c.birth_date, death_date: c.death_date,
+      birthplace: c.birthplace.trim(), occupation: c.occupation.trim(), bio: c.bio.trim(),
+      photo_url: c.photo_url, is_deceased: c.is_deceased, display_order: ++order,
+    })
+  }
+  // 关联勾选的已有成员指向融合后的目标成员
+  for (const cid of linkedChildIds) {
+    if (cid === targetId) continue
+    await updateMember(cid, t.gender === 'female' ? { mother_id: targetId } : { father_id: targetId })
+  }
+  return { ...t, ...patch } as Member
+}
+
 // ---------- 照片 ----------
 
 export async function uploadPhoto(file: File): Promise<string> {
@@ -261,8 +354,10 @@ export async function listProfiles(): Promise<Profile[]> {
   return (data ?? []) as Profile[]
 }
 
-export async function setPermission(clanId: string, userId: string, role: 'owner' | 'editor' | 'viewer'): Promise<void> {
-  const { error } = await supabase.from('clan_permissions').upsert({ clan_id: clanId, user_id: userId, role })
+export async function setPermission(
+  clanId: string, userId: string, role: 'owner' | 'editor' | 'viewer', memberId: string | null = null,
+): Promise<void> {
+  const { error } = await supabase.from('clan_permissions').upsert({ clan_id: clanId, user_id: userId, role, member_id: memberId })
   if (error) throw error
 }
 
@@ -276,7 +371,7 @@ export async function removePermission(id: string): Promise<void> {
 export function exportFamily(clan: Clan, members: Member[], marriages: Marriage[]): void {
   const idToKey = new Map(members.map((m) => [m.id, m.id]))
   const data: FamilyData = {
-    clan: { name: clan.name, surname: clan.surname, description: clan.description, origin: clan.origin },
+    clan: { name: clan.name, surname: clan.surname, description: clan.description, origin: clan.origin, generation_names: clan.generation_names || '' },
     members: members.map((m) => ({
       key: idToKey.get(m.id)!,
       name: m.name, gender: m.gender, id_card: m.id_card, generation: m.generation,

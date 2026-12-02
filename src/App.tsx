@@ -8,10 +8,12 @@ import {
   listClans, createClan, deleteClan, listMembers, deleteMember,
   listMarriages, saveMemberWithFamily, getCanEdit, getCanManage,
   signIn, signUp, signOut, exportFamily, importFamily,
+  buildLineageMarker, matchLineage, mergeIntoExisting, updateMember, updateClan,
+  getBoundMemberId,
   type MemberInput,
 } from './lib/db'
-import type { Clan, Member, Marriage, MarriageDraft } from './lib/types'
-import { generationLabel, formatBirthplace, formatDate } from './lib/format'
+import type { Clan, Member, Marriage, MarriageDraft, LineageMatch } from './lib/types'
+import { generationLabel, formatBirthplace, formatDate, parseGenerationNames, generationNameAt } from './lib/format'
 import FamilyTree from './components/FamilyTree'
 import MemberForm from './components/MemberForm'
 import MemberDetail from './components/MemberDetail'
@@ -106,6 +108,14 @@ export default function App() {
   const [permOpen, setPermOpen] = useState(false)
   const [authOpen, setAuthOpen] = useState(false)
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null)
+  // 血脉融合待确认
+  const [pendingFusion, setPendingFusion] = useState<{
+    input: MemberInput; drafts: MarriageDraft[]; linkedChildIds: string[]; matches: LineageMatch[]
+  } | null>(null)
+  // 当前账号在本族谱绑定的成员（以他为准录入）
+  const [boundMemberId, setBoundMemberId] = useState<string | null>(null)
+  // 字辈编辑弹窗
+  const [genNamesOpen, setGenNamesOpen] = useState(false)
 
   const showToast = useCallback((msg: string, error = false) => {
     setToast({ msg, error })
@@ -148,10 +158,16 @@ export default function App() {
         listMembers(clanId), listMarriages(clanId), getCanEdit(clanId), getCanManage(clanId),
       ])
       setMembers(m); setMarriages(mm); setCanEdit(e); setCanManage(mg)
+      // 加载当前账号绑定的成员
+      if (user?.id) {
+        getBoundMemberId(clanId, user.id).then(setBoundMemberId).catch(() => setBoundMemberId(null))
+      } else {
+        setBoundMemberId(null)
+      }
       setDbError('')
     } catch (err) { setDbError((err as Error).message) }
     finally { setRefreshing(false) }
-  }, [clanId])
+  }, [clanId, user?.id])
 
   // 只在族谱切换或用户身份真正变化时加载数据。
   // 关键：依赖 user?.id 而非 user 对象本体——Supabase token 刷新会产生新对象但 id 不变，
@@ -177,14 +193,54 @@ export default function App() {
 
   const generations = useMemo(() => [...new Set(members.map((m) => m.generation))].sort((a, b) => a - b), [members])
 
-  async function handleSaveMember(input: MemberInput, drafts: MarriageDraft[]) {
+  async function performSave(input: MemberInput, drafts: MarriageDraft[], linkedChildIds: string[], editingId: string | null) {
+    const saved = await saveMemberWithFamily(clanId, input, editingId, drafts)
+    // 关联子女：把勾选的已有成员的父/母指向本人
+    for (const cid of linkedChildIds) {
+      const child = members.find((m) => m.id === cid)
+      if (!child || child.id === saved.id) continue
+      const patch = input.gender === 'female' ? { mother_id: saved.id } : { father_id: saved.id }
+      await updateMember(cid, patch)
+    }
+    await loadClanData()
+    return saved
+  }
+
+  async function handleSaveMember(input: MemberInput, drafts: MarriageDraft[], linkedChildIds: string[]) {
     if (!editing) {
       const maxGen = members.reduce((mx, m) => Math.max(mx, m.generation), 0)
       input.generation = input.generation || maxGen + 1
     }
-    await saveMemberWithFamily(clanId, input, editing?.id ?? null, drafts)
+    // 血脉检测：仅新建时检测连续 4 代相同的已有成员
+    if (!editing && input.name.trim()) {
+      try {
+        const marker = buildLineageMarker(input, members, drafts)
+        const matches = await matchLineage(marker)
+        if (matches.length > 0) {
+          setPendingFusion({ input, drafts, linkedChildIds, matches })
+          return // 等待用户确认是否融合
+        }
+      } catch (e) {
+        console.warn('[lineage] 血脉检测失败，按普通保存继续:', (e as Error).message)
+      }
+    }
+    await performSave(input, drafts, linkedChildIds, editing?.id ?? null)
     showToast(editing ? '成员资料已更新' : '成员已添加')
-    await loadClanData()
+  }
+
+  async function confirmFusion(merge: boolean) {
+    if (!pendingFusion) return
+    const { input, drafts, linkedChildIds, matches } = pendingFusion
+    setPendingFusion(null)
+    if (merge) {
+      const target = matches[0]
+      await mergeIntoExisting(clanId, target.member_id, input, drafts, linkedChildIds)
+      await loadClanData()
+      showToast(`已与「${target.member_name}」融合为同一血脉`)
+    } else {
+      await performSave(input, drafts, linkedChildIds, null)
+      showToast('已作为新成员添加')
+    }
   }
 
   async function handleDeleteMember(m: Member) {
@@ -253,6 +309,15 @@ export default function App() {
           </div>
           <div className="spacer" />
           {refreshing && <span style={{ fontSize: 11, color: 'var(--ink-soft)' }}>更新中…</span>}
+          {clan && canManage && (
+            <button className="btn" onClick={() => setGenNamesOpen(true)} title="编辑字辈排序">字辈</button>
+          )}
+          {clan && boundMemberId && canEdit && (
+            <button className="btn" onClick={() => {
+              const me = members.find((m) => m.id === boundMemberId)
+              if (me) { setSelected(null); setEditing(me); setFormOpen(true) }
+            }}>以我为中心录入</button>
+          )}
           {user && <button className="btn" onClick={() => setClanModal(true)}><Plus size={15} /> 新建族谱</button>}
           {clan && canEdit && (
             <>
@@ -283,6 +348,11 @@ export default function App() {
               <span><CalendarDays size={12} style={{ verticalAlign: -1 }} /> 创建于 {new Date(clan.created_at).toLocaleDateString('zh-CN')}</span>
             </div>
             {clan.description && <div className="desc">{clan.description}</div>}
+            {clan.generation_names && (
+              <div className="desc" style={{ color: 'var(--vermilion)', letterSpacing: 2 }}>
+                字辈：{parseGenerationNames(clan.generation_names).join(' · ')}
+              </div>
+            )}
             <div className="stat-row">
               <div className="stat"><b>{members.length}</b><span>位成员</span></div>
               <div className="stat"><b>{generations.length}</b><span>代传承</span></div>
@@ -322,7 +392,7 @@ export default function App() {
               ? <div className="tree-empty" style={{ height: 280 }}><div style={{ fontSize: 36 }}>🔍</div><div>没有找到匹配的成员</div></div>
               : generations.filter((g) => filteredMembers.some((m) => m.generation === g)).map((g) => (
                 <div key={g} className="generation-group" style={{ padding: '14px 16px 0' }}>
-                  <div className="generation-title"><span className="badge badge-gen">{generationLabel(g)}（第 {g} 代）</span> · {filteredMembers.filter((m) => m.generation === g).length} 人</div>
+                  <div className="generation-title"><span className="badge badge-gen">{generationLabel(g)}（第 {g} 代）</span>{generationNameAt(clan.generation_names, g) && <b style={{ color: 'var(--vermilion)', marginLeft: 6 }}>「{generationNameAt(clan.generation_names, g)}」</b>} · {filteredMembers.filter((m) => m.generation === g).length} 人</div>
                   <div className="member-grid" style={{ padding: 0 }}>
                     {filteredMembers.filter((m) => m.generation === g).map((m) => (
                       <div key={m.id} className="card member-card" onClick={() => setSelected(m)}>
@@ -368,7 +438,18 @@ export default function App() {
 
       {formOpen && clan && (
         <MemberForm members={members} marriages={marriages} initial={editing} defaultGeneration={defaultGen}
+          focusMemberId={boundMemberId}
+          generationName={generationNameAt(clan.generation_names, editing?.generation ?? defaultGen ?? 1)}
           onSave={handleSaveMember} onClose={() => { setFormOpen(false); setEditing(null); setDefaultGen(undefined) }} />
+      )}
+
+      {pendingFusion && (
+        <FusionDialog matches={pendingFusion.matches} onDecision={confirmFusion} />
+      )}
+
+      {genNamesOpen && clan && (
+        <GenNamesModal clan={clan} onClose={() => setGenNamesOpen(false)}
+          onSaved={async (v) => { await updateClan(clan.id, { generation_names: v }); await loadClans(); setGenNamesOpen(false); showToast('字辈排序已保存') }} />
       )}
 
       {clanModal && (
@@ -378,7 +459,8 @@ export default function App() {
       )}
 
       {permOpen && clan && user && (
-        <PermissionPanel clanId={clan.id} clanName={clan.name} selfId={user.id} onClose={() => setPermOpen(false)} onToast={showToast} />
+        <PermissionPanel clanId={clan.id} clanName={clan.name} selfId={user.id} members={members}
+          onClose={() => setPermOpen(false)} onToast={showToast} />
       )}
 
       {authOpen && !user && <div className="modal-mask" style={{ zIndex: 80 }}><AuthPage onClose={() => setAuthOpen(false)} /></div>}
@@ -390,7 +472,7 @@ export default function App() {
 
 function ClanModal({ onClose, onCreated }: { onClose: () => void; onCreated: (c: Clan) => void }) {
   const { user } = useAuth()
-  const [form, setForm] = useState({ name: '', surname: '', description: '', origin: '' })
+  const [form, setForm] = useState({ name: '', surname: '', description: '', origin: '', generation_names: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -428,6 +510,11 @@ function ClanModal({ onClose, onCreated }: { onClose: () => void; onCreated: (c:
             <input className="input" value={form.origin} onChange={(e) => setForm({ ...form, origin: e.target.value })} placeholder="如：陇西郡" />
           </div>
           <div className="field">
+            <label className="label">字辈排序（选填）</label>
+            <input className="input" value={form.generation_names} onChange={(e) => setForm({ ...form, generation_names: e.target.value })} placeholder="按代用 | 分隔，如：仁|义|礼|智|信" />
+            <div style={{ fontSize: 11, color: 'var(--ink-soft)', marginTop: 4 }}>第 1 代对应第 1 个字，之后依次排列；名录与世系图会按代显示对应字辈。</div>
+          </div>
+          <div className="field">
             <label className="label">族谱简介</label>
             <textarea className="textarea" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="简要介绍家族渊源…" />
           </div>
@@ -435,6 +522,95 @@ function ClanModal({ onClose, onCreated }: { onClose: () => void; onCreated: (c:
           <div className="modal-foot">
             <button type="button" className="btn" onClick={onClose}>取消</button>
             <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? '创建中…' : '创建族谱'}</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+/** 血脉融合确认：检测到连续 4 代相同后由用户决定是否融合 */
+function FusionDialog({ matches, onDecision }: {
+  matches: LineageMatch[]
+  onDecision: (merge: boolean) => void
+}) {
+  return (
+    <div className="modal-mask" style={{ zIndex: 90 }}>
+      <div className="modal" style={{ maxWidth: 520 }}>
+        <div className="modal-head">
+          <h2>检测到相同血脉</h2>
+        </div>
+        <div className="notice">
+          <div>
+            系统检测到你录入的 <b>连续 4 代信息</b>（姓名 + 性别 + 生辰 + 父辈 + 子女）与族谱中已有成员一致，可能属于同一血脉。请确认如何处理：
+          </div>
+        </div>
+        <div style={{ padding: '4px 0 12px' }}>
+          {matches.map((m) => (
+            <div key={m.member_id} style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 12, marginBottom: 8, background: '#fffdf7' }}>
+              <div style={{ fontSize: 15, fontWeight: 600 }}>{m.member_name} <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>第 {m.generation} 代</span></div>
+              <div style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 4 }}>
+                匹配 {m.matched_gens} 代：{m.detail}。融合后将补全该成员资料并合并子女，不产生重复记录。
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="modal-foot">
+          <button className="btn" onClick={() => onDecision(false)}>不融合，作为新成员添加</button>
+          <button className="btn btn-primary" onClick={() => onDecision(true)}>融合为同一血脉</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** 字辈排序编辑弹窗 */
+function GenNamesModal({ clan, onClose, onSaved }: {
+  clan: Clan
+  onClose: () => void
+  onSaved: (v: string) => Promise<void>
+}) {
+  const [value, setValue] = useState(clan.generation_names || '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const names = parseGenerationNames(value)
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy(true); setError('')
+    try { await onSaved(value) } catch (err) { setError((err as Error).message) }
+    finally { setBusy(false) }
+  }
+
+  return (
+    <div className="modal-mask" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="modal" style={{ maxWidth: 520 }}>
+        <div className="modal-head">
+          <h2>编辑字辈排序 · {clan.name}</h2>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={18} /></button>
+        </div>
+        <form onSubmit={submit}>
+          <div className="notice">
+            <div>按代填写字辈用字，用 <b>|</b> 分隔。第 1 个字对应第 1 代，依次排列；保存后名录按代显示，录入时也有提示。</div>
+          </div>
+          <div className="field">
+            <label className="label">字辈排序</label>
+            <input className="input" value={value} onChange={(e) => setValue(e.target.value)} placeholder="如：仁|义|礼|智|信|温|良|恭|俭|让" autoFocus />
+          </div>
+          {names.length > 0 && (
+            <div className="field">
+              <label className="label">预览（共 {names.length} 代）</label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {names.map((n, i) => (
+                  <span key={i} className="badge badge-gen">第{i + 1}代 · {n}</span>
+                ))}
+              </div>
+            </div>
+          )}
+          {error && <div style={{ color: 'var(--vermilion)', fontSize: 13, marginBottom: 10 }}>{error}</div>}
+          <div className="modal-foot">
+            <button type="button" className="btn" onClick={onClose}>取消</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? '保存中…' : '保存字辈'}</button>
           </div>
         </form>
       </div>

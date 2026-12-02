@@ -27,6 +27,7 @@ create table if not exists public.clans (
   surname text not null default '',
   description text not null default '',
   origin text not null default '',
+  generation_names text not null default '',
   created_by uuid references auth.users(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -117,6 +118,7 @@ create table if not exists public.clan_permissions (
   clan_id uuid not null references public.clans(id) on delete cascade,
   user_id uuid not null references auth.users(id) on delete cascade,
   role text not null check (role in ('owner', 'editor', 'viewer')),
+  member_id uuid references public.members(id) on delete set null,
   created_at timestamptz not null default now(),
   constraint uq_clan_user unique (clan_id, user_id)
 );

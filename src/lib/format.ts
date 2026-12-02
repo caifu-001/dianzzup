@@ -31,6 +31,19 @@ export function generationLabelFull(gen: number): string {
   return `${generationLabel(gen)}（第${gen}代）`
 }
 
+// ---------- 字辈 ----------
+
+/** 字辈排序字符串 → 按代数组；支持 | / 空格 / 逗号 分隔 */
+export function parseGenerationNames(v: string | null | undefined): string[] {
+  return (v || '').split(/[|｜,，\s]+/).map((s) => s.trim()).filter(Boolean)
+}
+
+/** 取某代对应的字辈字；无则返回空 */
+export function generationNameAt(v: string | null | undefined, gen: number): string {
+  const names = parseGenerationNames(v)
+  return names[gen - 1] || ''
+}
+
 // ---------- 地址 ----------
 
 /** 编码字符串 → { province, city, district }；旧版纯文本归入 province */
