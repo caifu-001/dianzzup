@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { X, ShieldCheck, Search, RefreshCw, UserCog, UserPlus } from 'lucide-react'
+import { X, ShieldCheck, Search, RefreshCw, UserCog, UserPlus, KeyRound, Eye, EyeOff } from 'lucide-react'
 import type { AccountStatus, Clan, ClanPermission, ClanRole, GlobalRole, Member, Profile } from '../lib/types'
-import { listAccounts, listAllPermissions, updateAccount, createAccount, setPermission, removePermission, listMembers } from '../lib/db'
+import { listAccounts, listAllPermissions, updateAccount, createAccount, resetAccountPassword, setPermission, removePermission, listMembers } from '../lib/db'
 
 interface Props {
   clans: Clan[]
@@ -42,6 +42,11 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
   const [newAccount, setNewAccount] = useState({
     email: '', display_name: '', role: 'viewer' as GlobalRole, password: '', confirm: '',
   })
+  const [resetTarget, setResetTarget] = useState<string | null>(null)
+  const [resetPwd, setResetPwd] = useState('')
+  const [resetConfirm, setResetConfirm] = useState('')
+  const [resetShow, setResetShow] = useState(false)
+  const [resetBusy, setResetBusy] = useState(false)
 
   async function load() {
     setLoading(true)
@@ -166,6 +171,37 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
     }
   }
 
+  function openReset(userId: string) {
+    setResetTarget((v) => v === userId ? null : userId)
+    setResetPwd('')
+    setResetConfirm('')
+    setResetShow(false)
+  }
+
+  async function submitReset(item: Profile) {
+    if (resetPwd.length < 6) {
+      onToast('新密码至少 6 位', true)
+      return
+    }
+    if (resetPwd !== resetConfirm) {
+      onToast('两次输入的密码不一致', true)
+      return
+    }
+    setResetBusy(true)
+    try {
+      await resetAccountPassword(item.id, resetPwd)
+      onToast(`已重置 ${item.email || item.display_name || '该账号'} 的密码，请转告本人`)
+      setResetTarget(null)
+      setResetPwd('')
+      setResetConfirm('')
+      setResetShow(false)
+    } catch (e) {
+      onToast(`重置失败：${(e as Error).message}`, true)
+    } finally {
+      setResetBusy(false)
+    }
+  }
+
   function permissionSummary(userId: string) {
     const list = permsByUser.get(userId) || []
     if (list.length === 0) return '未分配族谱权限（该账号登录后看不到任何族谱）'
@@ -219,7 +255,7 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
           <ShieldCheck size={16} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
             <b>767142066@qq.com</b> 为超级管理员，可管理全部账号与族谱。可直接创建账号（邮箱已确认，立即可登录），也可让用户在登录页自行注册；新账号默认<b>浏览者</b>，由超级管理员在此设置角色并启用/停用。停用账号立即失去创建和编辑权限。
-            至少保留一名启用状态的超级管理员，且不能修改自己的角色或状态。<br />
+            至少保留一名启用状态的超级管理员，且不能修改自己的角色或状态。超级管理员可用每个账号右侧的<b>「重置密码」</b>直接为他人设置新登录密码。<br />
             <b>可见范围</b>：未登录访客看不到任何族谱；超级管理员可见全部；其余账号（含管理员）只可见<b>下方「管理可查看的族谱」中已授权的族谱</b>。要让其只能查看自己的族谱，只授权该族谱并设为「只读」即可。
           </div>
         </div>
@@ -343,8 +379,54 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
                     <button className="btn btn-primary" disabled={savingId === item.id} onClick={() => void save(item)}>
                       {savingId === item.id ? '保存中…' : '保存'}
                     </button>
+                    <button className="btn btn-sm" title="重置该账号登录密码" onClick={() => openReset(item.id)}
+                      style={{ color: resetTarget === item.id ? 'var(--vermilion)' : undefined }}>
+                      <KeyRound size={14} /> 重置密码
+                    </button>
                   </div>
                   {isSelf && <div style={{ fontSize: 11, color: '#9c8c76', marginTop: 6 }}>当前账号不可修改角色或状态，避免误操作导致无人可管理。</div>}
+
+                  {resetTarget === item.id && (
+                    <div style={{ marginTop: 10, border: '1px dashed var(--vermilion)', borderRadius: 8, padding: 10, background: '#fff8f0' }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--vermilion)', marginBottom: 8 }}>
+                        重置 {item.email || item.display_name || '该账号'} 的登录密码
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--ink-soft)', marginBottom: 8, lineHeight: 1.6 }}>
+                        新密码立即生效，原密码随即失效。请将新密码线下转告本人，建议本人登录后自行修改。
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                        <div className="field" style={{ flex: 1, minWidth: 150 }}>
+                          <label className="label" style={{ fontSize: 11 }}>新密码（至少 6 位）</label>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <input className="input" type={resetShow ? 'text' : 'password'} value={resetPwd}
+                              onChange={(e) => setResetPwd(e.target.value)} />
+                            <button className="btn btn-ghost btn-sm" title={resetShow ? '隐藏密码' : '显示密码'}
+                              onClick={() => setResetShow((v) => !v)}>
+                              {resetShow ? <EyeOff size={15} /> : <Eye size={15} />}
+                            </button>
+                          </div>
+                        </div>
+                        <div className="field" style={{ flex: 1, minWidth: 150 }}>
+                          <label className="label" style={{ fontSize: 11 }}>确认新密码</label>
+                          <input className="input" type={resetShow ? 'text' : 'password'} value={resetConfirm}
+                            onChange={(e) => setResetConfirm(e.target.value)} />
+                        </div>
+                        <button className="btn btn-sm" style={{ alignSelf: 'flex-end' }} onClick={() => {
+                          const pwd = randomPassword()
+                          setResetPwd(pwd)
+                          setResetConfirm(pwd)
+                          setResetShow(true)
+                        }}><RefreshCw size={13} /> 随机生成</button>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
+                        <button className="btn btn-sm" onClick={() => setResetTarget(null)}>取消</button>
+                        <button className="btn btn-primary btn-sm" disabled={resetBusy}
+                          onClick={() => void submitReset(item)}>
+                          {resetBusy ? '重置中…' : '确认重置'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   <div style={{ marginTop: 10, borderTop: '1px dashed var(--line)', paddingTop: 10 }}>
                     <button className="btn btn-sm" onClick={() => setExpandedPerm((v) => v === item.id ? null : item.id)}>

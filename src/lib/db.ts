@@ -596,6 +596,15 @@ export async function createAccount(input: {
   return String(data)
 }
 
+/** 超级管理员重置指定账号的登录密码（新密码立即生效） */
+export async function resetAccountPassword(userId: string, password: string): Promise<void> {
+  const { error } = await supabase.rpc('admin_reset_password', {
+    p_user_id: userId,
+    p_password: password,
+  })
+  if (error) throw error
+}
+
 export async function setPermission(
   clanId: string, userId: string, role: 'owner' | 'editor' | 'viewer', memberId: string | null = null,
 ): Promise<void> {

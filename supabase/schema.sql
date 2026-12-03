@@ -327,6 +327,34 @@ begin
 end;
 $$;
 
+create or replace function public.admin_reset_password(
+  p_user_id uuid,
+  p_password text
+) returns void language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+begin
+  if not public.is_superadmin() then
+    raise exception '只有超级管理员可以重置密码';
+  end if;
+
+  if p_user_id is null then
+    raise exception '账号不存在';
+  end if;
+
+  if not exists (select 1 from auth.users where id = p_user_id) then
+    raise exception '账号不存在';
+  end if;
+
+  if coalesce(length(p_password), 0) < 6 then
+    raise exception '新密码至少 6 位';
+  end if;
+
+  update auth.users
+     set encrypted_password = crypt(p_password, gen_salt('bf')),
+         updated_at = now()
+   where id = p_user_id;
+end;
+$$;
+
 grant execute on function public.is_active_user() to anon, authenticated, service_role;
 grant execute on function public.is_superadmin() to anon, authenticated, service_role;
 grant execute on function public.is_platform_admin() to anon, authenticated, service_role;
@@ -338,6 +366,8 @@ revoke all on function public.admin_update_account(uuid, text, text, text) from 
 grant execute on function public.admin_update_account(uuid, text, text, text) to authenticated, service_role;
 revoke all on function public.admin_create_account(text, text, text, text) from public, anon;
 grant execute on function public.admin_create_account(text, text, text, text) to authenticated, service_role;
+revoke all on function public.admin_reset_password(uuid, text) from public, anon;
+grant execute on function public.admin_reset_password(uuid, text) to authenticated, service_role;
 
 -- ---------- 3. 触发器 ----------
 

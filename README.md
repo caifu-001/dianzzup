@@ -131,6 +131,15 @@ GitHub Pages：`https://caifu-001.github.io/dianzzup/`
 
 **全新数据库**执行更新后的 `schema.sql` 即可（已含全部变更），无需再执行 migration8。执行后强制刷新 `Ctrl+F5`。
 
+### 情况 I：超级管理员重置账号密码（本次新增，现有数据库必须执行）
+在 Supabase → SQL Editor 执行 [`supabase/migration9.sql`](supabase/migration9.sql) 全文。
+该脚本会：
+1. 新增 `admin_reset_password(user_id, password)` 安全函数，仅超级管理员可调用
+2. 直接更新 `auth.users.encrypted_password`，新密码立即生效（无需 SMTP 邮件）
+3. 前端「账号管理 → 重置密码」按钮依赖此函数，不执行会提示函数不存在
+
+**全新数据库**执行更新后的 `schema.sql` 即可（已含该函数），无需再执行 migration9。执行后强制刷新 `Ctrl+F5`。
+
 ## 本地开发
 
 ```bash
