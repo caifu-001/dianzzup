@@ -127,6 +127,7 @@ export async function promoteSpouseToMember(clanId: string, marriageId: string, 
     birth_date: marriage.spouse_birth_date || null,
     death_date: marriage.spouse_death_date || null,
     birthplace: marriage.spouse_birthplace || '',
+    current_household: marriage.spouse_current_household || '',
     occupation: marriage.spouse_occupation || '',
     bio: marriage.spouse_bio || '',
     photo_url: marriage.spouse_photo_url || '',
@@ -193,6 +194,7 @@ function draftToMarriageInput(personId: string, d: MarriageDraft): MarriageInput
     spouse_birth_date: d.spouse_birth_date,
     spouse_death_date: d.spouse_death_date,
     spouse_birthplace: d.spouse_birthplace.trim(),
+    spouse_current_household: d.spouse_current_household.trim(),
     spouse_occupation: d.spouse_occupation.trim(),
     spouse_bio: d.spouse_bio.trim(),
     spouse_photo_url: d.spouse_photo_url,
@@ -219,6 +221,7 @@ function childToMemberInput(
     birth_date: c.birth_date,
     death_date: c.death_date,
     birthplace: c.birthplace.trim(),
+    current_household: c.current_household.trim(),
     occupation: c.occupation.trim(),
     bio: c.bio.trim(),
     photo_url: c.photo_url,
@@ -253,6 +256,7 @@ async function ensureSpouseMember(
     birth_date: draft.spouse_birth_date,
     death_date: draft.spouse_death_date,
     birthplace: draft.spouse_birthplace.trim(),
+    current_household: draft.spouse_current_household.trim(),
     occupation: draft.spouse_occupation.trim(),
     bio: draft.spouse_bio.trim(),
     photo_url: draft.spouse_photo_url,
@@ -373,6 +377,7 @@ export async function linkRelation(clanId: string, input: RelationInput): Promis
       spouse_birth_date: r.birth_date,
       spouse_death_date: r.death_date,
       spouse_birthplace: r.birthplace || '',
+      spouse_current_household: r.current_household || '',
       spouse_occupation: r.occupation || '',
       spouse_bio: r.bio || '',
       spouse_photo_url: r.photo_url || '',
@@ -493,6 +498,7 @@ export async function mergeIntoExisting(
   if (!t.birth_date && basic.birth_date) patch.birth_date = basic.birth_date
   if (!t.death_date && basic.death_date) patch.death_date = basic.death_date
   if (!t.birthplace && basic.birthplace) patch.birthplace = basic.birthplace
+  if (!t.current_household && basic.current_household) patch.current_household = basic.current_household
   if (!t.occupation && basic.occupation) patch.occupation = basic.occupation
   if (!t.bio && basic.bio) patch.bio = basic.bio
   if (!t.photo_url && basic.photo_url) patch.photo_url = basic.photo_url
@@ -515,7 +521,8 @@ export async function mergeIntoExisting(
       mother_id: t.gender === 'female' ? t.id : null,
       marriage_id: null,
       birth_date: c.birth_date, death_date: c.death_date,
-      birthplace: c.birthplace.trim(), occupation: c.occupation.trim(), bio: c.bio.trim(),
+      birthplace: c.birthplace.trim(), current_household: c.current_household.trim(),
+      occupation: c.occupation.trim(), bio: c.bio.trim(),
       photo_url: c.photo_url, is_deceased: c.is_deceased, display_order: ++order,
     })
   }
@@ -636,7 +643,8 @@ export function exportFamily(clan: Clan, members: Member[], marriages: Marriage[
       name: m.name, gender: m.gender, id_card: m.id_card, generation: m.generation,
       father_id: m.father_id, mother_id: m.mother_id, marriage_id: m.marriage_id,
       birth_date: m.birth_date, death_date: m.death_date,
-      birthplace: m.birthplace, occupation: m.occupation, bio: m.bio,
+      birthplace: m.birthplace, current_household: m.current_household,
+      occupation: m.occupation, bio: m.bio,
       photo_url: m.photo_url, is_deceased: m.is_deceased, display_order: m.display_order,
     })),
     marriages: marriages.map((m) => ({
@@ -644,6 +652,7 @@ export function exportFamily(clan: Clan, members: Member[], marriages: Marriage[
       order_index: m.order_index, spouse_name: m.spouse_name, spouse_gender: m.spouse_gender,
       spouse_id_card: m.spouse_id_card, spouse_birth_date: m.spouse_birth_date,
       spouse_death_date: m.spouse_death_date, spouse_birthplace: m.spouse_birthplace,
+      spouse_current_household: m.spouse_current_household,
       spouse_occupation: m.spouse_occupation, spouse_bio: m.spouse_bio,
       spouse_photo_url: m.spouse_photo_url, start_date: m.start_date, end_date: m.end_date, note: m.note,
     })),
@@ -669,7 +678,8 @@ export async function importFamily(file: File, userId: string): Promise<Clan> {
       name: m.name, gender: (m.gender || 'male') as Gender, id_card: m.id_card || '',
       generation: m.generation || 1, father_id: null, mother_id: null, marriage_id: null,
       birth_date: m.birth_date || null, death_date: m.death_date || null,
-      birthplace: m.birthplace || '', occupation: m.occupation || '', bio: m.bio || '',
+      birthplace: m.birthplace || '', current_household: m.current_household || '',
+      occupation: m.occupation || '', bio: m.bio || '',
       photo_url: m.photo_url || '', is_deceased: Boolean(m.is_deceased),
       display_order: m.display_order || 0,
     })
@@ -685,7 +695,8 @@ export async function importFamily(file: File, userId: string): Promise<Clan> {
       person_id: personId, spouse_member_id: spouseMemberId, order_index: mm.order_index, spouse_name: mm.spouse_name || '',
       spouse_gender: (mm.spouse_gender || 'female') as Gender, spouse_id_card: mm.spouse_id_card || '',
       spouse_birth_date: mm.spouse_birth_date || null, spouse_death_date: mm.spouse_death_date || null,
-      spouse_birthplace: mm.spouse_birthplace || '', spouse_occupation: mm.spouse_occupation || '',
+      spouse_birthplace: mm.spouse_birthplace || '', spouse_current_household: mm.spouse_current_household || '',
+      spouse_occupation: mm.spouse_occupation || '',
       spouse_bio: mm.spouse_bio || '', spouse_photo_url: mm.spouse_photo_url || '',
       start_date: mm.start_date || null, end_date: mm.end_date || null, note: mm.note || '',
     })

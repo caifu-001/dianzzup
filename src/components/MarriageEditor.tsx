@@ -26,7 +26,7 @@ function emptyChild(): ChildDraft {
   return {
     key: `c-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     name: '', gender: 'male', id_card: '', birth_date: null, death_date: null,
-    birthplace: '', occupation: '', bio: '', photo_url: '', is_deceased: false,
+    birthplace: '', current_household: '', occupation: '', bio: '', photo_url: '', is_deceased: false,
   }
 }
 
@@ -35,7 +35,7 @@ export function emptyMarriage(order: number): MarriageDraft {
     key: `m-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     order_index: order,
     spouse_name: '', spouse_gender: order === 1 ? 'female' : 'female', spouse_id_card: '',
-    spouse_birth_date: null, spouse_death_date: null, spouse_birthplace: '',
+    spouse_birth_date: null, spouse_death_date: null, spouse_birthplace: '', spouse_current_household: '',
     spouse_occupation: '', spouse_bio: '', spouse_photo_url: '',
     start_date: null, end_date: null, note: '', children: [],
   }
@@ -158,9 +158,14 @@ export default function MarriageEditor({ owner, drafts, onChange, isFemale, gene
                     onChange={(v) => patchMarriage(m.key, { spouse_death_date: v })} />
                 </div>
                 <div className="row">
-                  <div style={{ flex: 2, minWidth: 0 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
                     <AreaSelect label="配偶籍贯（省 / 市 / 区县）" value={m.spouse_birthplace} onChange={(v) => patchMarriage(m.key, { spouse_birthplace: v })} />
                   </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <AreaSelect label="配偶现户口地（省 / 市 / 区县，选填）" value={m.spouse_current_household} onChange={(v) => patchMarriage(m.key, { spouse_current_household: v })} />
+                  </div>
+                </div>
+                <div className="row">
                   <div className="field">
                     <label className="label">配偶职业</label>
                     <input className="input" value={m.spouse_occupation} onChange={(e) => patchMarriage(m.key, { spouse_occupation: e.target.value })} placeholder="选填" />
@@ -235,6 +240,9 @@ export default function MarriageEditor({ owner, drafts, onChange, isFemale, gene
                       <div className="row">
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <AreaSelect label="出生地（省 / 市 / 区县）" value={c.birthplace} onChange={(v) => patchChild(m.key, c.key, { birthplace: v })} />
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <AreaSelect label="现户口地（省 / 市 / 区县，选填）" value={c.current_household} onChange={(v) => patchChild(m.key, c.key, { current_household: v })} />
                         </div>
                       </div>
                     </div>

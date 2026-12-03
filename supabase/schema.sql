@@ -52,6 +52,7 @@ create table if not exists public.members (
   birth_date date,
   death_date date,
   birthplace text not null default '',
+  current_household text not null default '',
   occupation text not null default '',
   bio text not null default '',
   photo_url text not null default '',
@@ -63,6 +64,8 @@ create table if not exists public.members (
 -- 兼容旧库：若列不存在则补充
 alter table public.members add column if not exists id_card text not null default '';
 alter table public.members add column if not exists marriage_id uuid;
+alter table public.members add column if not exists current_household text not null default '';
+alter table public.marriages add column if not exists spouse_current_household text not null default '';
 
 create index if not exists idx_members_clan on public.members(clan_id);
 create index if not exists idx_members_father on public.members(father_id);
@@ -82,6 +85,7 @@ create table if not exists public.marriages (
   spouse_birth_date date,
   spouse_death_date date,
   spouse_birthplace text not null default '',
+  spouse_current_household text not null default '',
   spouse_occupation text not null default '',
   spouse_bio text not null default '',
   spouse_photo_url text not null default '',

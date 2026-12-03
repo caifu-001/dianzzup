@@ -59,6 +59,7 @@ export interface Member {
   birth_date: string | null
   death_date: string | null
   birthplace: string
+  current_household: string
   occupation: string
   bio: string
   photo_url: string
@@ -82,6 +83,7 @@ export interface Marriage {
   spouse_birth_date: string | null
   spouse_death_date: string | null
   spouse_birthplace: string
+  spouse_current_household: string
   spouse_occupation: string
   spouse_bio: string
   spouse_photo_url: string
@@ -124,6 +126,7 @@ export interface ChildDraft {
   birth_date: string | null
   death_date: string | null
   birthplace: string
+  current_household: string
   occupation: string
   bio: string
   photo_url: string
@@ -142,6 +145,7 @@ export interface MarriageDraft {
   spouse_birth_date: string | null
   spouse_death_date: string | null
   spouse_birthplace: string
+  spouse_current_household: string
   spouse_occupation: string
   spouse_bio: string
   spouse_photo_url: string

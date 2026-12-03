@@ -68,6 +68,7 @@ export default function MemberDetail({ member, members, marriages, canEdit, onCl
             <div>出生：{formatDate(member.birth_date, 'birth') || '未填'}</div>
             <div>逝世：{formatDate(member.death_date, 'death')}</div>
             <div>籍贯：{formatBirthplace(member.birthplace) || '未填'}</div>
+            <div>现户口地：{formatBirthplace(member.current_household) || '未填'}</div>
             {ageText && <div style={{ color: 'var(--vermilion)', fontWeight: 600 }}>{ageText}</div>}
           </div>
         </div>
@@ -78,6 +79,7 @@ export default function MemberDetail({ member, members, marriages, canEdit, onCl
           <Item k="身份证号" v={member.id_card} />
           <Item k="职业" v={member.occupation} />
           <Item k="出生地" v={formatBirthplace(member.birthplace)} />
+          <Item k="现户口地" v={formatBirthplace(member.current_household)} />
           <Item k="父亲" v={father
             ? <button className="btn btn-ghost btn-sm" style={{ padding: 0 }} onClick={() => onViewMember(father)}>{father.name}</button>
             : ''} />
@@ -132,6 +134,7 @@ export default function MemberDetail({ member, members, marriages, canEdit, onCl
                   {m.spouse_id_card && <div>身份证号：{m.spouse_id_card}</div>}
                   {m.start_date && <div>结婚日期：{m.start_date}</div>}
                   {(m.spouse_birth_date || m.spouse_death_date) && <div>出生：{formatDate(m.spouse_birth_date, 'birth') || '未填'}{m.spouse_death_date ? ` · 逝世：${formatDate(m.spouse_death_date, 'death')}` : ''}</div>}
+                  {formatBirthplace(m.spouse_current_household) && <div>现户口地：{formatBirthplace(m.spouse_current_household)}</div>}
                   {m.spouse_occupation && <div>职业：{m.spouse_occupation}</div>}
                   {m.note && <div>备注：{m.note}</div>}
                 </div>

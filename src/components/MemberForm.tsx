@@ -29,7 +29,7 @@ interface Props {
 const empty: MemberInput = {
   name: '', gender: 'male', id_card: '', generation: 1,
   father_id: null, mother_id: null, marriage_id: null,
-  birth_date: null, death_date: null, birthplace: '', occupation: '', bio: '',
+  birth_date: null, death_date: null, birthplace: '', current_household: '', occupation: '', bio: '',
   photo_url: '', is_deceased: false, display_order: 0,
 }
 
@@ -39,12 +39,14 @@ function marriageToDraft(m: Marriage, children: Member[]): MarriageDraft {
     spouse_name: m.spouse_name, spouse_gender: m.spouse_gender,
     spouse_id_card: m.spouse_id_card, spouse_birth_date: m.spouse_birth_date,
     spouse_death_date: m.spouse_death_date, spouse_birthplace: m.spouse_birthplace,
+    spouse_current_household: m.spouse_current_household,
     spouse_occupation: m.spouse_occupation, spouse_bio: m.spouse_bio,
     spouse_photo_url: m.spouse_photo_url, start_date: m.start_date, end_date: m.end_date,
     note: m.note,
     children: children.map((c): ChildDraft => ({
       key: c.id, id: c.id, name: c.name, gender: c.gender, id_card: c.id_card,
       birth_date: c.birth_date, death_date: c.death_date, birthplace: c.birthplace,
+      current_household: c.current_household,
       occupation: c.occupation, bio: c.bio, photo_url: c.photo_url, is_deceased: c.is_deceased,
     })),
   }
@@ -56,7 +58,8 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
         name: initial.name, gender: initial.gender, id_card: initial.id_card || '',
         generation: initial.generation, father_id: initial.father_id, mother_id: initial.mother_id,
         marriage_id: initial.marriage_id, birth_date: initial.birth_date, death_date: initial.death_date,
-        birthplace: initial.birthplace, occupation: initial.occupation, bio: initial.bio,
+        birthplace: initial.birthplace, current_household: initial.current_household,
+        occupation: initial.occupation, bio: initial.bio,
         photo_url: initial.photo_url, is_deceased: initial.is_deceased, display_order: initial.display_order,
       }
     : { ...empty, generation: defaultGeneration ?? 1, display_order: members.length + 1 })
@@ -90,7 +93,8 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
       name: initial.name, gender: initial.gender, id_card: initial.id_card || '',
       generation: initial.generation, father_id: initial.father_id, mother_id: initial.mother_id,
       marriage_id: initial.marriage_id, birth_date: initial.birth_date, death_date: initial.death_date,
-      birthplace: initial.birthplace, occupation: initial.occupation, bio: initial.bio,
+      birthplace: initial.birthplace, current_household: initial.current_household,
+      occupation: initial.occupation, bio: initial.bio,
       photo_url: initial.photo_url, is_deceased: initial.is_deceased, display_order: initial.display_order,
     })
     const own = marriages.filter((m) => m.person_id === initial.id)
@@ -313,9 +317,14 @@ export default function MemberForm({ members, marriages, initial, defaultGenerat
             </div>
           </div>
           <div className="row">
-            <div style={{ flex: 2, minWidth: 0 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
               <AreaSelect label="出生地（省 / 市 / 区县）" value={form.birthplace} onChange={(v) => set('birthplace', v)} />
             </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <AreaSelect label="现户口地（省 / 市 / 区县，选填）" value={form.current_household} onChange={(v) => set('current_household', v)} />
+            </div>
+          </div>
+          <div className="row">
             <div className="field">
               <label className="label">职业</label>
               <input className="input" value={form.occupation} onChange={(e) => set('occupation', e.target.value)} placeholder="如：教师" />

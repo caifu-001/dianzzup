@@ -151,6 +151,17 @@ GitHub Pages：`https://caifu-001.github.io/dianzzup/`
 
 另外：成员详情现会显示年龄——在世显示「现年 X 岁」，已故显示「在世 X 年」；农历或仅填年份按年份差粗算并标注「约」。此功能为纯前端展示，无需执行 SQL。
 
+### 情况 K：现户口地字段（本次新增，现有数据库必须执行）
+在 Supabase → SQL Editor 执行 [`supabase/migration11.sql`](supabase/migration11.sql) 全文。
+该脚本会：
+1. `members` 增加 `current_household` 现户口地（省|市|区县，选填）
+2. `marriages` 增加 `spouse_current_household` 配偶现户口地（选填）
+3. 均为可选字段，旧数据自动兼容
+
+前端在成员表单、配偶/子女录入中新增「现户口地」选择器（省 / 市 / 区县），详情页与名录同步展示。不执行本脚本时，填写现户口地会保存失败。
+
+**全新数据库**执行更新后的 `schema.sql` 即可（已含新字段），无需再执行 migration11。执行后强制刷新 `Ctrl+F5`。
+
 ## 本地开发
 
 ```bash

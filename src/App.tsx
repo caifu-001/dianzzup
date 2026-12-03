@@ -207,7 +207,8 @@ export default function App() {
   const filteredMembers = useMemo(() => members.filter((m) => {
     const q = query.trim().toLowerCase()
     const matchQ = !q || m.name.toLowerCase().includes(q) || m.occupation.toLowerCase().includes(q)
-      || m.birthplace.toLowerCase().includes(q) || (m.id_card || '').includes(q)
+      || m.birthplace.toLowerCase().includes(q) || (m.current_household || '').toLowerCase().includes(q)
+      || (m.id_card || '').includes(q)
     const matchG = !genFilter || m.generation === Number(genFilter)
     return matchQ && matchG
   }), [members, query, genFilter])
@@ -239,7 +240,7 @@ export default function App() {
     const created = await createMember(clanId, {
       name, gender, id_card: '', generation,
       father_id: null, mother_id: null, marriage_id: null,
-      birth_date: null, death_date: null, birthplace: '', occupation: '', bio: '',
+      birth_date: null, death_date: null, birthplace: '', current_household: '', occupation: '', bio: '',
       photo_url: '', is_deceased: false, display_order: members.length + 1,
     })
     await loadClanData()
@@ -478,6 +479,7 @@ export default function App() {
                           {formatDate(m.birth_date, 'birth') && <div><span>出生</span><span>{formatDate(m.birth_date, 'birth')}</span></div>}
                           {m.occupation && <div><span>职业</span><span>{m.occupation}</span></div>}
                           {formatBirthplace(m.birthplace) && <div><span>籍贯</span><span>{formatBirthplace(m.birthplace)}</span></div>}
+                          {formatBirthplace(m.current_household) && <div><span>现户口地</span><span>{formatBirthplace(m.current_household)}</span></div>}
                         </div>
                       </div>
                     ))}
