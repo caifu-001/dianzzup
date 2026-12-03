@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ZoomIn, ZoomOut, Maximize2, Crosshair } from 'lucide-react'
 import type { Member, Marriage } from '../lib/types'
-import { generationLabel, parseGenerationNames } from '../lib/format'
+import { generationLabel, parseGenerationNames, ageLabel, isAliveFromDate } from '../lib/format'
 
 interface Props {
   members: Member[]
@@ -16,7 +16,8 @@ interface Props {
 }
 
 const CARD_W = 148
-const CARD_H = 82
+// 卡片增高以容纳「现年 X 岁 / 在世 X 年」一行；行距 142 仍足够，连线锚点均按 CARD_H 计算自动适配
+const CARD_H = 100
 const SPOUSE_W = 116
 const COUPLE_GAP = 62
 const ROW_H = 142
@@ -31,6 +32,9 @@ interface SpouseView {
   name: string
   memberId: string | null
   order: number
+  birthDate: string | null
+  deathDate: string | null
+  isDeceased: boolean
 }
 
 interface Unit {
@@ -190,12 +194,19 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
       seenPair.set(pairKey, mar.id)
       consumedSpouse.set(spouseId, mar.person_id)
     }
+    // 配偶年龄：优先用关联成员的日期，否则用婚姻记录中的配偶日期
+    const spouseMember = spouseId ? byId.get(spouseId) : null
+    const birthDate = spouseMember?.birth_date ?? mar.spouse_birth_date ?? null
+    const deathDate = spouseMember?.death_date ?? mar.spouse_death_date ?? null
     const arr = spouseMap.get(mar.person_id) || []
     arr.push({
       key: mar.id,
       name: mar.spouse_name || (spouseId ? byId.get(spouseId)!.name : ''),
       memberId: spouseId,
       order: mar.order_index,
+      birthDate,
+      deathDate,
+      isDeceased: spouseMember ? spouseMember.is_deceased : !isAliveFromDate(deathDate),
     })
     spouseMap.set(mar.person_id, arr)
   }
@@ -610,6 +621,12 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
                           <text x={SPOUSE_W / 2} y="55" textAnchor="middle" fontSize="10.5" fill="#8b7b66">
                             第{spouse.order}任配偶
                           </text>
+                          {ageLabel(spouse.birthDate, spouse.deathDate, spouse.isDeceased) && (
+                            <text x={SPOUSE_W / 2} y="76" textAnchor="middle" fontSize="9.5" fontWeight="600"
+                              fill={spouse.isDeceased ? '#8b1e1e' : '#3f6b45'}>
+                              {ageLabel(spouse.birthDate, spouse.deathDate, spouse.isDeceased)}
+                            </text>
+                          )}
                         </g>
                       </g>
                     )
@@ -631,6 +648,12 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
                     {parentLabelByChild.get(m.id) && (
                       <text x="16" y="68" fontSize="9.5" fill={colorByChild.get(m.id) || '#a68a5b'}>
                         {parentLabelByChild.get(m.id)} {m.gender === 'male' ? '之子' : m.gender === 'female' ? '之女' : '之子女'}
+                      </text>
+                    )}
+                    {ageLabel(m.birth_date, m.death_date, m.is_deceased) && (
+                      <text x="16" y="86" fontSize="10" fontWeight="600"
+                        fill={m.is_deceased ? '#8b1e1e' : '#3f6b45'}>
+                        {ageLabel(m.birth_date, m.death_date, m.is_deceased)}
                       </text>
                     )}
                     {m.photo_url && (
