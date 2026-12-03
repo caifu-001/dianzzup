@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ZoomIn, ZoomOut, Maximize2, Crosshair } from 'lucide-react'
 import type { Member, Marriage } from '../lib/types'
-import { generationLabel, parseGenerationNames, ageLabel, isAliveFromDate } from '../lib/format'
+import { generationLabel, parseGenerationNames, ageInfo, isAliveFromDate } from '../lib/format'
 
 interface Props {
   members: Member[]
@@ -16,11 +16,12 @@ interface Props {
 }
 
 const CARD_W = 148
-// 卡片增高以容纳「现年 X 岁 / 在世 X 年」一行；行距 142 仍足够，连线锚点均按 CARD_H 计算自动适配
-const CARD_H = 100
+// 卡片增高以容纳已故成员两行年龄（在世 X 岁 / 现在 X 岁）；连线锚点均按 CARD_H 计算自动适配
+const CARD_H = 120
 const SPOUSE_W = 116
 const COUPLE_GAP = 62
-const ROW_H = 142
+// 行距相应加大，保证子女连线（busY = CARD_H + 26）与下一行卡片不重叠
+const ROW_H = 164
 const TOP_PAD = 34
 const BOTTOM_PAD = 46
 const MIN_X = 174
@@ -621,12 +622,25 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
                           <text x={SPOUSE_W / 2} y="55" textAnchor="middle" fontSize="10.5" fill="#8b7b66">
                             第{spouse.order}任配偶
                           </text>
-                          {ageLabel(spouse.birthDate, spouse.deathDate, spouse.isDeceased) && (
-                            <text x={SPOUSE_W / 2} y="76" textAnchor="middle" fontSize="9.5" fontWeight="600"
-                              fill={spouse.isDeceased ? '#8b1e1e' : '#3f6b45'}>
-                              {ageLabel(spouse.birthDate, spouse.deathDate, spouse.isDeceased)}
-                            </text>
-                          )}
+                          {(() => {
+                            const a = ageInfo(spouse.birthDate, spouse.deathDate, spouse.isDeceased)
+                            if (!a.main && !a.extra) return null
+                            return (
+                              <>
+                                {a.main && (
+                                  <text x={SPOUSE_W / 2} y="76" textAnchor="middle" fontSize="9.5" fontWeight="600"
+                                    fill={a.deceased ? '#8b1e1e' : '#3f6b45'}>
+                                    {a.main}
+                                  </text>
+                                )}
+                                {a.extra && (
+                                  <text x={SPOUSE_W / 2} y="92" textAnchor="middle" fontSize="9" fontWeight="600" fill="#7a5b9a">
+                                    {a.extra}
+                                  </text>
+                                )}
+                              </>
+                            )
+                          })()}
                         </g>
                       </g>
                     )
@@ -650,12 +664,25 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
                         {parentLabelByChild.get(m.id)} {m.gender === 'male' ? '之子' : m.gender === 'female' ? '之女' : '之子女'}
                       </text>
                     )}
-                    {ageLabel(m.birth_date, m.death_date, m.is_deceased) && (
-                      <text x="16" y="86" fontSize="10" fontWeight="600"
-                        fill={m.is_deceased ? '#8b1e1e' : '#3f6b45'}>
-                        {ageLabel(m.birth_date, m.death_date, m.is_deceased)}
-                      </text>
-                    )}
+                    {(() => {
+                      const a = ageInfo(m.birth_date, m.death_date, m.is_deceased)
+                      if (!a.main && !a.extra) return null
+                      return (
+                        <>
+                          {a.main && (
+                            <text x="16" y="86" fontSize="10" fontWeight="600"
+                              fill={a.deceased ? '#8b1e1e' : '#3f6b45'}>
+                              {a.main}
+                            </text>
+                          )}
+                          {a.extra && (
+                            <text x="16" y="102" fontSize="9.5" fontWeight="600" fill="#7a5b9a">
+                              {a.extra}
+                            </text>
+                          )}
+                        </>
+                      )
+                    })()}
                     {m.photo_url && (
                       <image href={m.photo_url} x={CARD_W - 44} y="10" width="32" height="32"
                         preserveAspectRatio="xMidYMid slice" rx="16" />

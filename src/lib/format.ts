@@ -173,18 +173,35 @@ export function calcAge(
   return age >= 0 && age < 130 ? age : null
 }
 
-/** 年龄展示：在世「现年 X 岁」，已故「在世 X 年」；农历粗算加「约」 */
+/** 年龄信息：在世仅「现年 X 岁」；已故同时给「在世 X 岁」（享年）与「现在 X 岁」（若在世至今） */
+export function ageInfo(
+  birth: string | null | undefined,
+  death: string | null | undefined,
+  isDeceased: boolean,
+): { main: string; extra: string; deceased: boolean } {
+  const deceased = isDeceased || !isAliveFromDate(death)
+  const b = dateParts(birth)
+  const e = deceased ? dateParts(death) : null
+  const approx = !!b?.lunar || !!e?.lunar || !b?.month || !b?.day
+  const prefix = approx ? '约' : ''
+  if (!deceased) {
+    const v = calcAge(birth, null)
+    return { main: v === null ? '' : `现年${prefix} ${v} 岁`, extra: '', deceased: false }
+  }
+  const diedAge = calcAge(birth, death)
+  const nowAge = calcAge(birth, null)
+  return {
+    main: diedAge === null ? '已故' : `在世${prefix} ${diedAge} 岁`,
+    extra: nowAge === null ? '' : `现在${prefix} ${nowAge} 岁`,
+    deceased: true,
+  }
+}
+
+/** 单行年龄标签（兼容旧调用） */
 export function ageLabel(
   birth: string | null | undefined,
   death: string | null | undefined,
   isDeceased: boolean,
 ): string {
-  const deceased = isDeceased || !isAliveFromDate(death)
-  const value = calcAge(birth, deceased ? death : null)
-  if (value === null) return ''
-  const b = dateParts(birth)
-  const e = deceased ? dateParts(death) : null
-  const approx = !!b?.lunar || !!e?.lunar || !b?.month || !b?.day
-  const prefix = approx ? '约' : ''
-  return deceased ? `在世${prefix} ${value} 年` : `现年${prefix} ${value} 岁`
+  return ageInfo(birth, death, isDeceased).main
 }

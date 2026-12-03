@@ -1,6 +1,6 @@
 import { X, Pencil, Trash2, Info, Network } from 'lucide-react'
 import type { Member, Marriage, Gender } from '../lib/types'
-import { generationLabel, formatBirthplace, formatDate, ageLabel, isAliveFromDate } from '../lib/format'
+import { generationLabel, formatBirthplace, formatDate, ageInfo, isAliveFromDate } from '../lib/format'
 
 interface Props {
   member: Member
@@ -32,7 +32,9 @@ export default function MemberDetail({ member, members, marriages, canEdit, onCl
     (m.father_id === member.id || m.mother_id === member.id) && !m.marriage_id)
 
   const deceased = member.is_deceased || !isAliveFromDate(member.death_date)
-  const ageText = ageLabel(member.birth_date, member.death_date, deceased)
+  const age = ageInfo(member.birth_date, member.death_date, deceased)
+  // 详情区：已故同时展示「在世 X 岁」与「现在 X 岁」，在世仅「现年 X 岁」
+  const ageText = [age.main, age.extra].filter(Boolean).join(' · ')
 
   const Item = ({ k, v, full }: { k: string; v: React.ReactNode; full?: boolean }) => (
     <div className={`detail-item ${full ? 'full' : ''}`}>
