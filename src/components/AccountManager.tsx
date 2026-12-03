@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { X, ShieldCheck, Search, RefreshCw, UserCog, UserPlus, KeyRound, Eye, EyeOff } from 'lucide-react'
+import { X, ShieldCheck, Search, RefreshCw, UserCog, UserPlus, KeyRound, Eye, EyeOff, Trash2 } from 'lucide-react'
 import type { AccountStatus, Clan, ClanPermission, ClanRole, GlobalRole, Member, Profile } from '../lib/types'
-import { listAccounts, listAllPermissions, updateAccount, createAccount, resetAccountPassword, setPermission, removePermission, listMembers } from '../lib/db'
+import { listAccounts, listAllPermissions, updateAccount, createAccount, resetAccountPassword, deleteAccount, setPermission, removePermission, listMembers } from '../lib/db'
 
 interface Props {
   clans: Clan[]
@@ -47,6 +47,7 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
   const [resetConfirm, setResetConfirm] = useState('')
   const [resetShow, setResetShow] = useState(false)
   const [resetBusy, setResetBusy] = useState(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
   async function load() {
     setLoading(true)
@@ -202,6 +203,28 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
     }
   }
 
+  async function removeAccount(item: Profile) {
+    const isLastAdmin = item.role === 'admin' && item.status === 'active' && activeAdminCount <= 1
+    if (isLastAdmin) {
+      onToast('至少保留一名启用状态的超级管理员，无法删除', true)
+      return
+    }
+    const label = item.email || item.display_name || '该账号'
+    if (!window.confirm(`确定要删除账号「${label}」吗？\n\n此操作不可恢复：该账号将无法登录，其族谱授权一并清除；该账号创建的族谱会保留但不再显示创建者。\n\n如确定，请点击「确定」。`)) return
+    setDeletingId(item.id)
+    try {
+      await deleteAccount(item.id)
+      onToast(`账号「${label}」已删除`)
+      if (resetTarget === item.id) setResetTarget(null)
+      await load()
+      await onUpdated()
+    } catch (e) {
+      onToast(`删除失败：${(e as Error).message}`, true)
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
   function permissionSummary(userId: string) {
     const list = permsByUser.get(userId) || []
     if (list.length === 0) return '未分配族谱权限（该账号登录后看不到任何族谱）'
@@ -255,7 +278,7 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
           <ShieldCheck size={16} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
             <b>767142066@qq.com</b> 为超级管理员，可管理全部账号与族谱。可直接创建账号（邮箱已确认，立即可登录），也可让用户在登录页自行注册；新账号默认<b>浏览者</b>，由超级管理员在此设置角色并启用/停用。停用账号立即失去创建和编辑权限。
-            至少保留一名启用状态的超级管理员，且不能修改自己的角色或状态。超级管理员可用每个账号右侧的<b>「重置密码」</b>直接为他人设置新登录密码。<br />
+            至少保留一名启用状态的超级管理员，且不能修改自己的角色或状态。超级管理员可用每个账号右侧的<b>「重置密码」</b>直接为他人设置新登录密码，也可用<b>「删除账号」</b>永久移除账号（不可恢复，不能删除自己）。<br />
             <b>可见范围</b>：未登录访客看不到任何族谱；超级管理员可见全部；其余账号（含管理员）只可见<b>下方「管理可查看的族谱」中已授权的族谱</b>。要让其只能查看自己的族谱，只授权该族谱并设为「只读」即可。
           </div>
         </div>
@@ -382,6 +405,10 @@ export default function AccountManager({ clans, selfId, onClose, onToast, onUpda
                     <button className="btn btn-sm" title="重置该账号登录密码" onClick={() => openReset(item.id)}
                       style={{ color: resetTarget === item.id ? 'var(--vermilion)' : undefined }}>
                       <KeyRound size={14} /> 重置密码
+                    </button>
+                    <button className="btn btn-sm btn-danger" title={isSelf ? '不能删除自己的账号' : '永久删除该账号'}
+                      disabled={isSelf || deletingId === item.id} onClick={() => void removeAccount(item)}>
+                      <Trash2 size={14} /> {deletingId === item.id ? '删除中…' : '删除账号'}
                     </button>
                   </div>
                   {isSelf && <div style={{ fontSize: 11, color: '#9c8c76', marginTop: 6 }}>当前账号不可修改角色或状态，避免误操作导致无人可管理。</div>}

@@ -1,6 +1,6 @@
 import { X, Pencil, Trash2, Info, Network } from 'lucide-react'
 import type { Member, Marriage, Gender } from '../lib/types'
-import { generationLabel, formatBirthplace, formatDate } from '../lib/format'
+import { generationLabel, formatBirthplace, formatDate, ageLabel, isAliveFromDate } from '../lib/format'
 
 interface Props {
   member: Member
@@ -30,6 +30,9 @@ export default function MemberDetail({ member, members, marriages, canEdit, onCl
   // 未归属到任何婚姻的子女（兼容旧数据）
   const directChildren = members.filter((m) =>
     (m.father_id === member.id || m.mother_id === member.id) && !m.marriage_id)
+
+  const deceased = member.is_deceased || !isAliveFromDate(member.death_date)
+  const ageText = ageLabel(member.birth_date, member.death_date, deceased)
 
   const Item = ({ k, v, full }: { k: string; v: React.ReactNode; full?: boolean }) => (
     <div className={`detail-item ${full ? 'full' : ''}`}>
@@ -63,10 +66,12 @@ export default function MemberDetail({ member, members, marriages, canEdit, onCl
             <div>出生：{formatDate(member.birth_date, 'birth') || '未填'}</div>
             <div>逝世：{formatDate(member.death_date, 'death')}</div>
             <div>籍贯：{formatBirthplace(member.birthplace) || '未填'}</div>
+            {ageText && <div style={{ color: 'var(--vermilion)', fontWeight: 600 }}>{ageText}</div>}
           </div>
         </div>
 
         <div className="detail-grid">
+          <Item k="年龄 / 享年" v={ageText} />
           <Item k="性别" v={genderLabel(member.gender)} />
           <Item k="身份证号" v={member.id_card} />
           <Item k="职业" v={member.occupation} />

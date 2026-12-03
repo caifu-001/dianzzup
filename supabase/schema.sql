@@ -355,6 +355,46 @@ begin
 end;
 $$;
 
+create or replace function public.admin_delete_account(
+  p_user_id uuid
+) returns void language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+declare
+  v_role text;
+  v_status text;
+  v_admin_count integer;
+begin
+  if not public.is_superadmin() then
+    raise exception '只有超级管理员可以删除账号';
+  end if;
+
+  if p_user_id is null then
+    raise exception '账号不存在';
+  end if;
+
+  if p_user_id = auth.uid() then
+    raise exception '不能删除自己的账号，请由其他超级管理员操作';
+  end if;
+
+  select role, status into v_role, v_status
+    from public.profiles
+   where id = p_user_id;
+  if not found then
+    raise exception '账号不存在';
+  end if;
+
+  if v_role = 'admin' and v_status = 'active' then
+    select count(*) into v_admin_count
+      from public.profiles
+     where role = 'admin' and status = 'active';
+    if v_admin_count <= 1 then
+      raise exception '至少保留一名启用状态的超级管理员';
+    end if;
+  end if;
+
+  delete from auth.users where id = p_user_id;
+end;
+$$;
+
 grant execute on function public.is_active_user() to anon, authenticated, service_role;
 grant execute on function public.is_superadmin() to anon, authenticated, service_role;
 grant execute on function public.is_platform_admin() to anon, authenticated, service_role;
@@ -368,6 +408,8 @@ revoke all on function public.admin_create_account(text, text, text, text) from 
 grant execute on function public.admin_create_account(text, text, text, text) to authenticated, service_role;
 revoke all on function public.admin_reset_password(uuid, text) from public, anon;
 grant execute on function public.admin_reset_password(uuid, text) to authenticated, service_role;
+revoke all on function public.admin_delete_account(uuid) from public, anon;
+grant execute on function public.admin_delete_account(uuid) to authenticated, service_role;
 
 -- ---------- 3. 触发器 ----------
 

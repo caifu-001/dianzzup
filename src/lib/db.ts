@@ -605,6 +605,14 @@ export async function resetAccountPassword(userId: string, password: string): Pr
   if (error) throw error
 }
 
+/** 超级管理员删除账号：该账号的授权一并级联清理，其创建的族谱保留 */
+export async function deleteAccount(userId: string): Promise<void> {
+  const { error } = await supabase.rpc('admin_delete_account', {
+    p_user_id: userId,
+  })
+  if (error) throw error
+}
+
 export async function setPermission(
   clanId: string, userId: string, role: 'owner' | 'editor' | 'viewer', memberId: string | null = null,
 ): Promise<void> {

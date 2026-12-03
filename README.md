@@ -140,6 +140,17 @@ GitHub Pages：`https://caifu-001.github.io/dianzzup/`
 
 **全新数据库**执行更新后的 `schema.sql` 即可（已含该函数），无需再执行 migration9。执行后强制刷新 `Ctrl+F5`。
 
+### 情况 J：超级管理员删除账号（本次新增，现有数据库必须执行）
+在 Supabase → SQL Editor 执行 [`supabase/migration10.sql`](supabase/migration10.sql) 全文。
+该脚本会：
+1. 新增 `admin_delete_account(user_id)` 安全函数，仅超级管理员可调用
+2. 禁止删除自己，且至少保留一名启用状态的超级管理员
+3. 删除后该账号的 `profiles`、`clan_permissions` 自动级联清理，其创建的族谱保留（创建者置空）
+
+**全新数据库**执行更新后的 `schema.sql` 即可（已含该函数），无需再执行 migration10。执行后强制刷新 `Ctrl+F5`。
+
+另外：成员详情现会显示年龄——在世显示「现年 X 岁」，已故显示「在世 X 年」；农历或仅填年份按年份差粗算并标注「约」。此功能为纯前端展示，无需执行 SQL。
+
 ## 本地开发
 
 ```bash

@@ -130,3 +130,61 @@ export function isAliveFromDate(v: string | null | undefined): boolean {
   const { type } = parseDateValue(v)
   return type === 'alive' || type === 'empty'
 }
+
+// ---------- 年龄 / 享年 ----------
+
+interface DateParts { year: number; month: number | null; day: number | null; lunar: boolean }
+
+/** 日期编码 → 年月日；仅阳历/农历且含年份时有效（兼容 S:1950 / 1950-05-01 等旧数据） */
+function dateParts(v: string | null | undefined): DateParts | null {
+  const { type, date } = parseDateValue(v)
+  if (type !== 'solar' && type !== 'lunar') return null
+  const m = /^(\d{4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?$/.exec(date)
+  if (!m) return null
+  const year = Number(m[1])
+  if (!Number.isFinite(year) || year < 1 || year > 2200) return null
+  const month = m[2] ? Number(m[2]) : null
+  const day = m[3] ? Number(m[3]) : null
+  if (month !== null && (month < 1 || month > 12)) return null
+  if (day !== null && (day < 1 || day > 31)) return null
+  return { year, month, day, lunar: type === 'lunar' }
+}
+
+/**
+ * 计算周岁/享年。
+ * - 阳历且生日月日齐全：按生日是否已过精确计算
+ * - 农历或仅有年份：按年份差粗算（农历与公历日期不可直接比较）
+ * 返回 null 表示日期不详、无法计算。
+ */
+export function calcAge(
+  birth: string | null | undefined,
+  end: string | null | undefined = null,
+): number | null {
+  const b = dateParts(birth)
+  if (!b) return null
+  const e = end ? dateParts(end) : null
+  if (end && !e) return null
+  const ref = e || { year: new Date().getFullYear(), month: new Date().getMonth() + 1, day: new Date().getDate(), lunar: false }
+  let age = ref.year - b.year
+  // 仅当两端都是阳历且月日齐全时，按生日是否已过精算；否则按年份差粗算
+  if (!b.lunar && !ref.lunar && b.month && b.day && ref.month && ref.day) {
+    if (ref.month < b.month || (ref.month === b.month && ref.day < b.day)) age -= 1
+  }
+  return age >= 0 && age < 130 ? age : null
+}
+
+/** 年龄展示：在世「现年 X 岁」，已故「在世 X 年」；农历粗算加「约」 */
+export function ageLabel(
+  birth: string | null | undefined,
+  death: string | null | undefined,
+  isDeceased: boolean,
+): string {
+  const deceased = isDeceased || !isAliveFromDate(death)
+  const value = calcAge(birth, deceased ? death : null)
+  if (value === null) return ''
+  const b = dateParts(birth)
+  const e = deceased ? dateParts(death) : null
+  const approx = !!b?.lunar || !!e?.lunar || !b?.month || !b?.day
+  const prefix = approx ? '约' : ''
+  return deceased ? `在世${prefix} ${value} 年` : `现年${prefix} ${value} 岁`
+}
