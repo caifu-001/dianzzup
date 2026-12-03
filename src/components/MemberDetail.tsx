@@ -1,4 +1,4 @@
-import { X, Pencil, Trash2, Info } from 'lucide-react'
+import { X, Pencil, Trash2, Info, Network } from 'lucide-react'
 import type { Member, Marriage, Gender } from '../lib/types'
 import { generationLabel, formatBirthplace, formatDate } from '../lib/format'
 
@@ -11,13 +11,15 @@ interface Props {
   onEdit: () => void
   onDelete: () => void
   onViewMember: (m: Member) => void
+  /** 以该成员为当代，切换到聚焦世系视图 */
+  onFocus: (m: Member) => void
 }
 
 const CHINESE_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
 const orderLabel = (n: number) => CHINESE_NUM[n - 1] || String(n)
 const genderLabel = (g: Gender) => g === 'male' ? '男' : g === 'female' ? '女' : '其他'
 
-export default function MemberDetail({ member, members, marriages, canEdit, onClose, onEdit, onDelete, onViewMember }: Props) {
+export default function MemberDetail({ member, members, marriages, canEdit, onClose, onEdit, onDelete, onViewMember, onFocus }: Props) {
   const byId = new Map(members.map((m) => [m.id, m]))
   const father = member.father_id ? byId.get(member.father_id) : null
   const mother = member.mother_id ? byId.get(member.mother_id) : null
@@ -152,8 +154,12 @@ export default function MemberDetail({ member, members, marriages, canEdit, onCl
           )}
         </div>
 
+        <div style={{ display: 'flex', gap: 10, marginTop: 20 }}>
+          <button className="btn" onClick={() => onFocus(member)} style={{ flex: 1 }}><Network size={14} /> 以他为当代看世系</button>
+        </div>
+
         {canEdit && (
-          <div style={{ display: 'flex', gap: 10, marginTop: 28, paddingTop: 18, borderTop: '1px solid var(--line)' }}>
+          <div style={{ display: 'flex', gap: 10, marginTop: 18, paddingTop: 18, borderTop: '1px solid var(--line)' }}>
             <button className="btn btn-primary" onClick={onEdit}><Pencil size={14} /> 编辑资料</button>
             <button className="btn btn-danger" onClick={onDelete}><Trash2 size={14} /> 删除成员</button>
           </div>

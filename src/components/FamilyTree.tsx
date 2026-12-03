@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ZoomIn, ZoomOut, Maximize2 } from 'lucide-react'
+import { ZoomIn, ZoomOut, Maximize2, Crosshair } from 'lucide-react'
 import type { Member, Marriage } from '../lib/types'
 import { generationLabel, parseGenerationNames } from '../lib/format'
 
@@ -10,6 +10,9 @@ interface Props {
   generationNames?: string
   onSelect: (member: Member) => void
   selectedId?: string
+  /** 聚焦成员：以他为当代，上方为祖辈直系链，下方为完整子孙树；为空则显示全族谱 */
+  focusId?: string | null
+  onFocusChange?: (id: string | null) => void
 }
 
 const CARD_W = 148
@@ -57,6 +60,9 @@ interface Layout {
   parentLabelByChild: Map<string, string>
   width: number
   height: number
+  focusMode: boolean
+  focusGeneration: number
+  focusMemberId: string | null
 }
 
 /** 旧数据没有 marriage_id 时，按父母姓名/成员 ID 反查对应婚姻 */
@@ -77,16 +83,78 @@ function spouseCardX(unit: Unit, index: number) {
   return unit.x + CARD_W + COUPLE_GAP + index * (SPOUSE_W + COUPLE_GAP)
 }
 
-function buildLayout(members: Member[], marriages: Marriage[], generationNames?: string): Layout {
-  const byId = new Map(members.map((m) => [m.id, m]))
-  const marriageById = new Map(marriages.map((m) => [m.id, m]))
+function buildLayout(members: Member[], marriages: Marriage[], generationNames?: string, focusId?: string | null): Layout {
+  // 聚焦模式：只保留「祖辈直系链 + 焦点本人 + 全部子孙」，让父亲/爷爷/子孙一目了然。
+  const focusMode = Boolean(focusId && members.some((m) => m.id === focusId))
+  let viewMembers = members
+  let viewMarriages = marriages
+  const depthById = new Map<string, number>()
+  let focusGeneration = 1
+
+  if (focusMode && focusId) {
+    const allById = new Map(members.map((m) => [m.id, m]))
+    const focus = allById.get(focusId)
+    if (focus) {
+      focusGeneration = focus.generation
+      // 1. 向上直系链：父亲优先、其次母亲；chain 从最高祖先排到焦点。
+      const chain: string[] = []
+      const seen = new Set<string>([focus.id])
+      let cur: Member | undefined = focus
+      while (cur) {
+        const pid = cur.father_id && allById.has(cur.father_id) ? cur.father_id
+          : cur.mother_id && allById.has(cur.mother_id) ? cur.mother_id : null
+        if (!pid || seen.has(pid)) break
+        seen.add(pid)
+        chain.unshift(pid)
+        cur = allById.get(pid)
+      }
+      chain.push(focus.id)
+      const last = chain.length - 1
+      chain.forEach((id, i) => depthById.set(id, i - last))
+
+      // 2. 向下：从焦点出发收集全部子孙。
+      const allChildren = new Map<string, string[]>()
+      for (const m of members) {
+        const p = m.father_id && allById.has(m.father_id) ? m.father_id
+          : m.mother_id && allById.has(m.mother_id) ? m.mother_id : null
+        if (p) { const arr = allChildren.get(p) || []; arr.push(m.id); allChildren.set(p, arr) }
+      }
+      const visible = new Set(chain)
+      const stack = [focus.id]
+      const guard = new Set<string>()
+      while (stack.length) {
+        const id = stack.pop()!
+        if (guard.has(id)) continue
+        guard.add(id)
+        for (const child of allChildren.get(id) || []) {
+          if (!visible.has(child)) { visible.add(child); stack.push(child) }
+        }
+      }
+      viewMembers = members.filter((m) => visible.has(m.id))
+      viewMarriages = marriages.filter((m) => visible.has(m.person_id)
+        || (m.spouse_member_id && visible.has(m.spouse_member_id)))
+
+      // 子孙相对深度：从焦点起按父子边逐层展开。
+      const queue: string[] = [focus.id]
+      while (queue.length) {
+        const id = queue.shift()!
+        const d = depthById.get(id) ?? 0
+        for (const child of allChildren.get(id) || []) {
+          if (!depthById.has(child)) { depthById.set(child, d + 1); queue.push(child) }
+        }
+      }
+    }
+  }
+
+  const byId = new Map(viewMembers.map((m) => [m.id, m]))
+  const marriageById = new Map(viewMarriages.map((m) => [m.id, m]))
 
   // 夫妻关系：优先展示「已有成员关联」，同一对夫妻只保留一次，避免互相指向时重复出现。
   const spouseMap = new Map<string, SpouseView[]>()
   const consumedSpouse = new Map<string, string>()
   const seenPair = new Map<string, string>()
   const marriageAlias = new Map<string, string>()
-  const orderedMarriages = [...marriages].sort((a, b) => a.order_index - b.order_index)
+  const orderedMarriages = [...viewMarriages].sort((a, b) => a.order_index - b.order_index)
   for (const mar of orderedMarriages) {
     if (!byId.has(mar.person_id)) continue
     let spouseId = mar.spouse_member_id
@@ -112,7 +180,7 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
   }
 
   // 已经被作为配偶展示的成员不再单独占据一行，避免同一人画两次。
-  const units: Unit[] = members
+  const units: Unit[] = viewMembers
     .filter((m) => !consumedSpouse.has(m.id))
     .map((m) => {
       const spouses = spouseMap.get(m.id) || []
@@ -152,7 +220,7 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
   // 子嗣连线：优先使用婚姻归属，明确区分「父亲 + 第N任配偶」。
   const parentOf = new Map<string, string>()
   const childEdges: ChildEdge[] = []
-  for (const child of members) {
+  for (const child of viewMembers) {
     if (!unitById.has(child.id)) continue
     const fatherId = child.father_id && byId.has(child.father_id) ? child.father_id : null
     const motherId = child.mother_id && byId.has(child.mother_id) ? child.mother_id : null
@@ -162,7 +230,7 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
       marriage = marriageById.get(child.marriage_id)!
     }
     if (!marriage && fatherId && motherId) {
-      marriage = findMarriageByParents(marriages, byId, fatherId, motherId)
+      marriage = findMarriageByParents(viewMarriages, byId, fatherId, motherId)
     }
     const anchor = marriage ? resolveMarriageAnchor(marriage) : null
     let parentId = anchor?.unitId || marriage?.person_id || fatherId || motherId
@@ -242,15 +310,21 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
     cursor += widthCache.get(unit.id)! + FAMILY_GAP
   }
 
-  // 左侧分层：字辈中配置了但尚无成员的代也保留空行，效果与手绘族谱一致。
-  const generationSet = new Set<number>(members.map((m) => m.generation))
-  const names = parseGenerationNames(generationNames)
-  for (let i = 1; i <= names.length; i++) generationSet.add(i)
+  // 左侧分层：全谱按字辈；聚焦模式按相对代（负数=祖辈，0=当代，正数=子孙）。
+  const generationSet = new Set<number>()
+  if (focusMode) {
+    for (const unit of units) generationSet.add(depthById.get(unit.id) ?? 0)
+  } else {
+    for (const m of viewMembers) generationSet.add(m.generation)
+    const names = parseGenerationNames(generationNames)
+    for (let i = 1; i <= names.length; i++) generationSet.add(i)
+  }
   const generations = [...generationSet].sort((a, b) => a - b)
   const rowOfGen = new Map(generations.map((g, i) => [g, i]))
 
   for (const unit of units) {
-    const row = rowOfGen.get(unit.member.generation) ?? 0
+    const key = focusMode ? (depthById.get(unit.id) ?? 0) : unit.member.generation
+    const row = rowOfGen.get(key) ?? 0
     unit.y = TOP_PAD + row * ROW_H
   }
 
@@ -258,7 +332,10 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
   const width = maxRight + 60
   const height = TOP_PAD + generations.length * ROW_H + BOTTOM_PAD
   const parentLabelByChild = new Map(childEdges.map((e) => [e.to, e.parentLabel]))
-  return { units, generations, childEdges, parentLabelByChild, width, height }
+  return {
+    units, generations, childEdges, parentLabelByChild, width, height,
+    focusMode, focusGeneration, focusMemberId: focusMode ? (focusId ?? null) : null,
+  }
 }
 
 function genderShort(m: Member) {
@@ -271,15 +348,30 @@ function laneLabel(g: number, generationNames?: string) {
   return `第${g}代 · ${generationLabel(g)}`
 }
 
-export default function FamilyTree({ members, marriages, generationNames, onSelect, selectedId }: Props) {
+/** 聚焦模式的分层标签：以焦点为当代，向上祖辈、向下子孙 */
+function focusLaneLabel(depth: number, focusGeneration: number, generationNames?: string) {
+  let title: string
+  if (depth === 0) title = '当代'
+  else if (depth < 0) {
+    const up = -depth
+    title = ['', '父辈', '祖辈', '曾祖辈', '高祖辈', '天祖辈'][up] || `祖上${up}代`
+  } else {
+    title = ['', '子女', '孙辈', '曾孙辈', '玄孙辈'][depth] || `第${depth}代子孙`
+  }
+  const name = parseGenerationNames(generationNames)[focusGeneration + depth - 1]
+  return name ? `${title} · ${name}字辈` : title
+}
+
+export default function FamilyTree({ members, marriages, generationNames, onSelect, selectedId, focusId, onFocusChange }: Props) {
   const svgRef = useRef<SVGSVGElement>(null)
   const [scale, setScale] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const dragging = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
 
-  const { units, generations, childEdges, parentLabelByChild, width, height } = useMemo(
-    () => buildLayout(members, marriages, generationNames),
-    [members, marriages, generationNames],
+  const { units, generations, childEdges, parentLabelByChild, width, height,
+    focusMode, focusGeneration, focusMemberId } = useMemo(
+    () => buildLayout(members, marriages, generationNames, focusId),
+    [members, marriages, generationNames, focusId],
   )
   const unitById = useMemo(() => new Map(units.map((u) => [u.id, u])), [units])
   const marriageGroups = useMemo(() => {
@@ -312,7 +404,7 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
   useEffect(() => {
     setScale(1)
     setOffset({ x: 0, y: 0 })
-  }, [members.length])
+  }, [members.length, focusId])
 
   function resetView() {
     setScale(1)
@@ -354,8 +446,22 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
     <div>
       <div className="tree-toolbar">
         <span style={{ fontSize: 12, color: 'var(--ink-soft)', marginRight: 'auto' }}>
-          共 {members.length} 位成员 · 按字辈分层显示 · 滚轮缩放 / 拖动平移
+          {focusMode
+            ? `聚焦视图 · ${members.find((m) => m.id === focusMemberId)?.name ?? ''} 为当代 · 上为祖辈 / 下为子孙`
+            : `共 ${members.length} 位成员 · 按字辈分层显示 · 滚轮缩放 / 拖动平移`}
         </span>
+        {onFocusChange && (
+          <>
+            <select className="select" style={{ width: 168, fontSize: 12 }} value={focusMode ? (focusId ?? '') : ''}
+              onChange={(e) => onFocusChange(e.target.value || null)} title="选择成员，以他为当代查看祖辈与子孙">
+              <option value="">{focusMode ? '切换焦点…' : '聚焦某人…'}</option>
+              {members.map((m) => <option key={m.id} value={m.id}>{m.name}（第{m.generation}代）</option>)}
+            </select>
+            {focusMode && (
+              <button className="btn btn-sm" onClick={() => onFocusChange(null)} title="返回全族谱"><Crosshair size={14} /> 返回全谱</button>
+            )}
+          </>
+        )}
         <button className="btn btn-sm" onClick={() => setScale((s) => Math.min(2.5, s * 1.15))} title="放大"><ZoomIn size={14} /></button>
         <button className="btn btn-sm" onClick={() => setScale((s) => Math.max(0.35, s / 1.15))} title="缩小"><ZoomOut size={14} /></button>
         <button className="btn btn-sm" onClick={resetView} title="复位"><Maximize2 size={14} /> 复位</button>
@@ -382,8 +488,11 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
               return (
                 <g key={`lane-${g}`}>
                   <text x="24" y={y + CARD_H / 2 + 6} fontSize="17" fontWeight="700" fill="#8b1e1e">
-                    {laneLabel(g, generationNames)}
+                    {focusMode ? focusLaneLabel(g, focusGeneration, generationNames) : laneLabel(g, generationNames)}
                   </text>
+                  {focusMode && g === 0 && (
+                    <circle cx="14" cy={y + CARD_H / 2 - 2} r="5" fill="#8b1e1e" />
+                  )}
                   <line x1="24" y1={y + ROW_H - 12} x2={width - 24} y2={y + ROW_H - 12}
                     stroke="#e6dccb" strokeWidth="1" strokeDasharray="6 6" />
                 </g>
@@ -485,11 +594,13 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
                     )
                   })}
 
-                  <g className={`tree-node ${selected ? 'node-selected' : ''}`}
+                  <g className={`tree-node ${selected ? 'node-selected' : ''} ${focusMemberId === m.id ? 'node-focus' : ''}`}
                     transform={`translate(${unit.x}, ${unit.y})`}
                     onClick={(e) => { e.stopPropagation(); onSelect(m) }}>
                     <rect className="node-card" width={CARD_W} height={CARD_H} rx="8"
-                      fill="#fffdf8" stroke="#d9cbb3" strokeWidth="1.5" />
+                      fill={focusMemberId === m.id ? '#fff4e2' : '#fffdf8'}
+                      stroke={focusMemberId === m.id ? '#8b1e1e' : '#d9cbb3'}
+                      strokeWidth={focusMemberId === m.id ? 2.6 : 1.5} />
                     <rect x="0" y="0" width="4" height={CARD_H} rx="2"
                       fill={m.gender === 'female' ? '#b75656' : m.gender === 'other' ? '#7a5b9a' : '#28527a'} />
                     <text x="16" y="29" fontSize="16" fontWeight="700" fill="#2b2018">{m.name}</text>
@@ -511,7 +622,11 @@ export default function FamilyTree({ members, marriages, generationNames, onSele
             })}
           </g>
         </svg>
-        <div className="tree-hint">点击成员查看详情 · 子女卡片标注父母姓名，连线颜色与父母对应 · 女性支系止于子女</div>
+        <div className="tree-hint">
+          {focusMode
+            ? '上方为父辈/祖辈直系 · 下方为全部子孙 · 点击任一成员可改以他为当代 · 返回全谱看整体'
+            : '点击成员查看详情与「以他为当代」· 子女卡片标注父母姓名 · 女性支系止于子女'}
+        </div>
       </div>
     </div>
   )

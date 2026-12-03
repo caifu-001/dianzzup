@@ -105,6 +105,7 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false)
   const [dbError, setDbError] = useState('')
   const [selected, setSelected] = useState<Member | null>(null)
+  const [focusId, setFocusId] = useState<string | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Member | null>(null)
   const [defaultGen, setDefaultGen] = useState<number | undefined>()
@@ -287,6 +288,7 @@ export default function App() {
     try {
       await deleteMember(m.id)
       setSelected(null)
+      if (focusId === m.id) setFocusId(null)
       showToast('成员已删除')
       await loadClanData()
     } catch (e) { showToast((e as Error).message, true) }
@@ -297,7 +299,7 @@ export default function App() {
     if (!window.confirm(`确定删除族谱「${clan.name}」及其全部成员吗？此操作不可撤销。`)) return
     try {
       await deleteClan(clan.id)
-      setClanId(''); setClans([]); setSelected(null)
+      setClanId(''); setClans([]); setSelected(null); setFocusId(null)
       showToast('族谱已删除')
       await loadClans()
     } catch (e) { showToast((e as Error).message, true) }
@@ -341,7 +343,7 @@ export default function App() {
         )}
 
         <div className="clan-bar">
-          <select className="clan-select" value={clanId} onChange={(e) => { setClanId(e.target.value); setSelected(null) }} disabled={!clans.length}>
+          <select className="clan-select" value={clanId} onChange={(e) => { setClanId(e.target.value); setSelected(null); setFocusId(null) }} disabled={!clans.length}>
             {!clans.length && <option value="">暂无族谱</option>}
             {clans.map((c) => <option key={c.id} value={c.id}>{c.surname ? `${c.surname}氏 · ` : ''}{c.name}</option>)}
           </select>
@@ -426,6 +428,8 @@ export default function App() {
               generationNames={clan.generation_names}
               onSelect={setSelected}
               selectedId={selected?.id}
+              focusId={focusId}
+              onFocusChange={setFocusId}
             />
           </div>
         ) : view === 'geo' ? (
@@ -495,6 +499,7 @@ export default function App() {
           onEdit={() => { setEditing(selected); setFormOpen(true) }}
           onDelete={() => handleDeleteMember(selected)}
           onViewMember={(m) => setSelected(m)}
+          onFocus={(m) => { setFocusId(m.id); setView('tree'); setSelected(null) }}
         />
       )}
 

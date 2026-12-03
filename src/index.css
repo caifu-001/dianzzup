@@ -209,6 +209,7 @@ button { cursor: pointer; }
 .tree-node:hover .node-card { border-color: var(--gold); box-shadow: 0 6px 18px rgba(139,30,30,0.18); }
 .node-card { transition: all 0.18s; }
 .node-selected .node-card { border-color: var(--vermilion); border-width: 2px; box-shadow: 0 6px 20px rgba(139,30,30,0.25); }
+.node-focus .node-card { stroke: var(--vermilion); stroke-width: 2.6px; filter: drop-shadow(0 4px 12px rgba(139,30,30,0.28)); }
 
 /* ---------- 成员列表 ---------- */
 .list-tools { display: flex; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; align-items: center; }
