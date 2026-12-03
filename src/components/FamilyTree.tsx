@@ -112,12 +112,18 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
       const last = chain.length - 1
       chain.forEach((id, i) => depthById.set(id, i - last))
 
-      // 2. 向下：从焦点出发收集全部子孙。
+      // 2. 向下：父子边双向挂载。女性作为焦点时，子女仅 mother_id 指向她，
+      //    若只按 father_id 收集会漏掉她的子女。
       const allChildren = new Map<string, string[]>()
+      const addChildEdge = (parent: string | null | undefined, child: string) => {
+        if (!parent || !allById.has(parent) || parent === child) return
+        const arr = allChildren.get(parent) || []
+        if (!arr.includes(child)) arr.push(child)
+        allChildren.set(parent, arr)
+      }
       for (const m of members) {
-        const p = m.father_id && allById.has(m.father_id) ? m.father_id
-          : m.mother_id && allById.has(m.mother_id) ? m.mother_id : null
-        if (p) { const arr = allChildren.get(p) || []; arr.push(m.id); allChildren.set(p, arr) }
+        addChildEdge(m.father_id, m.id)
+        addChildEdge(m.mother_id, m.id)
       }
       const visible = new Set(chain)
       const stack = [focus.id]
@@ -130,11 +136,26 @@ function buildLayout(members: Member[], marriages: Marriage[], generationNames?:
           if (!visible.has(child)) { visible.add(child); stack.push(child) }
         }
       }
+
+      // 3. 纳入关联配偶成员：否则子女的父亲（本族成员）不在可见集，夫妻锚点缺失，连线画不出。
+      //    配偶与本人同深度；正向 person_id=成员、反向 spouse_member_id=成员皆支持。
+      for (const mar of marriages) {
+        const ownerInView = mar.person_id && visible.has(mar.person_id) && allById.has(mar.person_id)
+        const spouseInView = mar.spouse_member_id && visible.has(mar.spouse_member_id) && allById.has(mar.spouse_member_id)
+        const ownerId = ownerInView ? mar.person_id : (spouseInView ? mar.spouse_member_id : null)
+        const spouseId = ownerInView ? mar.spouse_member_id : (spouseInView ? mar.person_id : null)
+        if (ownerId && spouseId && allById.has(spouseId) && !visible.has(spouseId)) {
+          visible.add(spouseId)
+          const d = depthById.get(ownerId)
+          if (d !== undefined) depthById.set(spouseId, d)
+        }
+      }
+
       viewMembers = members.filter((m) => visible.has(m.id))
       viewMarriages = marriages.filter((m) => visible.has(m.person_id)
         || (m.spouse_member_id && visible.has(m.spouse_member_id)))
 
-      // 子孙相对深度：从焦点起按父子边逐层展开。
+      // 子孙相对深度：从焦点起按双向父子边逐层展开。
       const queue: string[] = [focus.id]
       while (queue.length) {
         const id = queue.shift()!
