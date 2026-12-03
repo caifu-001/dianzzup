@@ -58,6 +58,13 @@ function finishCount(node: RegionNode): number {
   return node.count
 }
 
+/** 成员在当前层级下的简短地区标注（省略冗余的「市辖区」与已选上级） */
+function placeHint(m: Member): string {
+  const p = parseBirthplace(m.birthplace)
+  const district = [p.city !== '市辖区' ? p.city : '', p.district].filter(Boolean).join(' ')
+  return district || (p.province ? `${p.province}（本级）` : '')
+}
+
 function relationHint(m: Member, members: Member[], marriages: Marriage[]): string {
   const byId = new Map(members.map((x) => [x.id, x]))
   const parts: string[] = []
@@ -121,7 +128,14 @@ export default function GeoAtlas({ members, marriages, generationNames, onSelect
     if (!path.length) return []
     let node: RegionNode | undefined = roots.find((n) => n.name === path[0])
     for (let i = 1; i < path.length && node; i++) node = node.children.find((c) => c.name === path[i])
-    return node ? node.members : []
+    if (!node) return []
+    // 汇总本级及所有下级地区的成员，避免「省/市」层级只看到直接登记的少数人
+    const collect = (n: RegionNode): Member[] => {
+      const list = [...n.members]
+      for (const child of n.children) list.push(...collect(child))
+      return list
+    }
+    return collect(node)
   }, [roots, path])
 
   const maxCount = Math.max(1, ...currentNodes.map((n) => n.count))
@@ -257,9 +271,10 @@ export default function GeoAtlas({ members, marriages, generationNames, onSelect
                   <div className="geo-section-title">
                     <Users size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
                     {path.join(' · ')} 的成员（{currentMembers.length}）
+                    {path.length > 0 && <span style={{ fontWeight: 400, fontSize: 11, color: '#9c8c76', marginLeft: 8 }}>含下级地区</span>}
                   </div>
                   {currentMembers.length === 0
-                    ? <div className="geo-empty-inline">该地区暂无直接登记的成员函数，可继续点击下一级地区。</div>
+                    ? <div className="geo-empty-inline">该地区暂无成员。</div>
                     : (
                       <div className="geo-member-list">
                         {currentMembers.map((m) => (
@@ -269,6 +284,7 @@ export default function GeoAtlas({ members, marriages, generationNames, onSelect
                               <b>{m.name}</b>
                               <small>{generationLabel(m.generation)}{relationHint(m, members, marriages) ? ` · ${relationHint(m, members, marriages)}` : ''}</small>
                             </span>
+                            <span className="geo-member-place">{placeHint(m)}</span>
                             <ChevronRight size={14} />
                           </button>
                         ))}
